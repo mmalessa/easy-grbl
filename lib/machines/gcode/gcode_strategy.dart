@@ -43,6 +43,11 @@ abstract class GcodeStrategy {
   /// outline are kept half of this inside the filled shape.
   double get fillSpotDiameter;
 
+  /// Whether a Fill crosses a short gap between two hatch segments of one
+  /// scanline at feed rate with `S0` instead of switching the tool off and
+  /// rapiding — right for a laser, wrong for a spindle that must keep turning.
+  bool get bridgesFillGaps;
+
   /// Depth (mm, positive) to plunge to for [op], or null for no Z motion.
   double? plungeDepth(OperationType op, LayerSettings s);
 

@@ -3,6 +3,11 @@ import '../models/layer_settings.dart';
 
 const double _sampleStep = 0.1; // mm per sample along contour edges
 
+/// One region for [computeFillLinesForRegions]: closed [contours] bounding a
+/// filled area (even-odd), whose hatch is shortened by [inset] at both ends
+/// and kept [inset] inside the region's band across the scan direction.
+typedef FillRegion = ({List<List<Offset>> contours, double inset});
+
 /// Computes fill line segments in SVG space using scanline intersection.
 /// Returns pairs (start, end) in alternating directions (boustrophedon).
 /// Handles compound paths (e.g. shapes with holes) correctly via even-odd rule.
@@ -16,12 +21,6 @@ List<(Offset, Offset)> computeFillLines(
   double linesPerMm, {
   double inset = 0.0,
 }) {
-  final bounds = path.getBounds();
-  if (bounds.isEmpty) return const [];
-
-  final step = 1.0 / linesPerMm;
-  final result = <(Offset, Offset)>[];
-
   // Build one closed polygon per contour — do NOT connect contours to each
   // other.  A naïve single boundary list would create spurious segments
   // between subpaths (e.g. the closing point of an outer circle joined to
@@ -31,55 +30,105 @@ List<(Offset, Offset)> computeFillLines(
   for (final metric in path.computeMetrics()) {
     if (metric.length < 0.001) continue;
     final pts = <Offset>[];
-    final start = metric.getTangentForOffset(0)?.position;
     var d = 0.0;
     while (d <= metric.length) {
       final t = metric.getTangentForOffset(d);
       if (t != null) pts.add(t.position);
       d += _sampleStep;
     }
-    if (start != null) pts.add(start); // close back to start
     if (pts.length >= 2) contours.add(pts);
   }
-  if (contours.isEmpty) return const [];
+  return computeFillLinesForRegions(
+      [(contours: contours, inset: inset)], direction, linesPerMm);
+}
 
-  if (direction == FillDirection.horizontal) {
-    var leftToRight = true;
-    var y = bounds.top + inset.clamp(0, double.infinity);
-    if (y < bounds.top + step * 0.5) y = bounds.top + step * 0.5;
-    while (y < bounds.bottom - inset) {
-      final xs = _crossingsX(contours, y);
-      for (var i = 0; i + 1 < xs.length; i += 2) {
-        final a = xs[i] + inset;
-        final b = xs[i + 1] - inset;
-        if (a >= b) continue;
-        result.add(leftToRight
-            ? (Offset(a, y), Offset(b, y))
-            : (Offset(b, y), Offset(a, y)));
-        leftToRight = !leftToRight;
+/// Hatches all [regions] together as one raster: every scanline runs across
+/// the whole set and burns only where it is over a region, so separate
+/// objects share lines instead of being filled one after another. Where
+/// regions overlap the line burns once. Within a scanline all segments run
+/// the same way (in order, so the gaps between them can be crossed without
+/// turning back); the direction alternates from one scanline to the next.
+List<(Offset, Offset)> computeFillLinesForRegions(
+  List<FillRegion> regions,
+  FillDirection direction,
+  double linesPerMm,
+) {
+  // Vertical hatching is horizontal hatching with X and Y swapped.
+  final vertical = direction == FillDirection.vertical;
+  Offset swap(Offset p) => vertical ? Offset(p.dy, p.dx) : p;
+
+  final scan = <_ScanRegion>[];
+  for (final r in regions) {
+    final contours = <List<Offset>>[];
+    var top = double.infinity, bottom = double.negativeInfinity;
+    for (final c in r.contours) {
+      if (c.length < 2) continue;
+      final pts = [for (final p in c) swap(p)];
+      if (pts.first != pts.last) pts.add(pts.first); // close back to start
+      for (final p in pts) {
+        if (p.dy < top) top = p.dy;
+        if (p.dy > bottom) bottom = p.dy;
       }
-      y += step;
+      contours.add(pts);
     }
-  } else {
-    var topToBottom = true;
-    var x = bounds.left + inset.clamp(0, double.infinity);
-    if (x < bounds.left + step * 0.5) x = bounds.left + step * 0.5;
-    while (x < bounds.right - inset) {
-      final ys = _crossingsY(contours, x);
-      for (var i = 0; i + 1 < ys.length; i += 2) {
-        final a = ys[i] + inset;
-        final b = ys[i + 1] - inset;
-        if (a >= b) continue;
-        result.add(topToBottom
-            ? (Offset(x, a), Offset(x, b))
-            : (Offset(x, b), Offset(x, a)));
-        topToBottom = !topToBottom;
+    if (contours.isEmpty || bottom <= top) continue;
+    scan.add(_ScanRegion(contours, top, bottom, r.inset < 0 ? 0.0 : r.inset));
+  }
+  if (scan.isEmpty) return const [];
+
+  final step = 1.0 / linesPerMm;
+  final result = <(Offset, Offset)>[];
+  final first = scan
+      .map((r) => r.top + (r.inset > step * 0.5 ? r.inset : step * 0.5))
+      .reduce((a, b) => a < b ? a : b);
+  final last = scan.map((r) => r.bottom - r.inset).reduce((a, b) => a > b ? a : b);
+
+  var forward = true;
+  for (var i = 0;; i++) {
+    final y = first + i * step;
+    if (y >= last) break;
+
+    final spans = <(double, double)>[];
+    for (final r in scan) {
+      if (y < r.top + r.inset || y >= r.bottom - r.inset) continue;
+      final xs = _crossingsX(r.contours, y);
+      for (var k = 0; k + 1 < xs.length; k += 2) {
+        final a = xs[k] + r.inset;
+        final b = xs[k + 1] - r.inset;
+        if (a < b) spans.add((a, b));
       }
-      x += step;
     }
+    if (spans.isEmpty) continue;
+
+    // Merge overlapping spans so shared areas burn once.
+    spans.sort((p, q) => p.$1.compareTo(q.$1));
+    final merged = <(double, double)>[spans.first];
+    for (final s in spans.skip(1)) {
+      final m = merged.last;
+      if (s.$1 <= m.$2) {
+        if (s.$2 > m.$2) merged.last = (m.$1, s.$2);
+      } else {
+        merged.add(s);
+      }
+    }
+
+    final row = forward ? merged : merged.reversed;
+    for (final (a, b) in row) {
+      result.add(forward
+          ? (swap(Offset(a, y)), swap(Offset(b, y)))
+          : (swap(Offset(b, y)), swap(Offset(a, y))));
+    }
+    forward = !forward;
   }
 
   return result;
+}
+
+class _ScanRegion {
+  final List<List<Offset>> contours;
+  final double top, bottom, inset;
+
+  _ScanRegion(this.contours, this.top, this.bottom, this.inset);
 }
 
 /// Finds all X intersections of a horizontal scanline at [y] with [contours].
@@ -96,20 +145,4 @@ List<double> _crossingsX(List<List<Offset>> contours, double y) {
   }
   xs.sort();
   return xs;
-}
-
-/// Finds all Y intersections of a vertical scanline at [x] with [contours].
-List<double> _crossingsY(List<List<Offset>> contours, double x) {
-  final ys = <double>[];
-  for (final boundary in contours) {
-    for (var i = 0; i < boundary.length - 1; i++) {
-      final p1 = boundary[i], p2 = boundary[i + 1];
-      if ((p1.dx <= x && p2.dx > x) || (p2.dx <= x && p1.dx > x)) {
-        final t = (x - p1.dx) / (p2.dx - p1.dx);
-        ys.add(p1.dy + t * (p2.dy - p1.dy));
-      }
-    }
-  }
-  ys.sort();
-  return ys;
 }

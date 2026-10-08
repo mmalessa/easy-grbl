@@ -1,7 +1,7 @@
 import 'dart:ui';
-import 'package:path_drawing/path_drawing.dart';
 import '../../geometry/affine.dart';
 import '../../geometry/contour_sampler.dart';
+import '../../geometry/fill_batches.dart';
 import '../../geometry/fill_toolpath.dart';
 import '../../geometry/negative_fill.dart';
 import '../../geometry/path_offset.dart';
@@ -20,6 +20,12 @@ import 'gcode_strategy.dart';
 /// between Laser and Mill is delegated to a [GcodeStrategy].
 class GcodeGenerator {
   static const double _step = 0.1; // mm per sample along curves
+
+  /// Longest gap (mm) between two hatch segments on one scanline that a laser
+  /// crosses at feed rate with S0 instead of switching off and rapiding —
+  /// keeps the head at constant speed over short gaps (cleaner edges), while
+  /// longer gaps still go at rapid speed.
+  static const double _maxFillBridgeMm = 5.0;
 
   static String generate(
     SvgDocument doc,
@@ -43,9 +49,10 @@ class GcodeGenerator {
       ..writeln('G0 X0 Y0 Z0 ; HOME')
       ..writeln();
 
+    final fillBatches = collectFillBatches(doc.roots);
     walkSvgNodes(doc.roots, (node, transform, effectiveOp, effectiveSettings) {
-      _writeNode(node, transform, vb, effectiveOp, effectiveSettings, strategy,
-          settings.common.speedUnit, buf);
+      _writeNode(node, transform, vb, effectiveOp, effectiveSettings,
+          fillBatches, strategy, settings.common.speedUnit, buf);
     });
 
     buf.writeln();
@@ -63,6 +70,7 @@ class GcodeGenerator {
     Rect vb,
     OperationType? effectiveOp,
     LayerSettings effectiveSettings,
+    Map<SvgNode, FillBatch> fillBatches,
     GcodeStrategy strategy,
     SpeedUnit speedUnit,
     StringBuffer buf,
@@ -75,6 +83,10 @@ class GcodeGenerator {
     }
     final op = negative ? OperationType.fill : effectiveOp!;
     final s = negative ? node.settings : effectiveSettings;
+    // A plain Fill object is burned with its whole batch at the batch's
+    // first object; the rest of the batch is skipped.
+    final batch = fillBatches[node];
+    if (op == OperationType.fill && !negative && batch == null) return;
 
     final feedRateMmMin = (s.speedMmS * 60).round(); // mm/s -> mm/min for F
     final sMax = strategy.sMax;
@@ -82,8 +94,10 @@ class GcodeGenerator {
     final speed = '${speedUnit.format(speedUnit.fromMmS(s.speedMmS))} ${speedUnit.label}';
 
     if (op == OperationType.fill) {
+      final objects = batch == null ? 1 : batch.shapes.length;
       buf.writeln(
-        '; --- ${node.label} [${negative ? 'Fill negative' : 'Fill'}]'
+        '; --- ${batch?.label ?? node.label} [${negative ? 'Fill negative' : 'Fill'}]'
+        '${objects > 1 ? '  objects:$objects' : ''}'
         '  power:${s.powerPercent}%  speed:$speed'
         '  lines/mm:${s.linesPerMm.toStringAsFixed(1)}'
         '  dir:${s.fillDirection.name}'
@@ -97,10 +111,8 @@ class GcodeGenerator {
               linesPerMm: s.linesPerMm,
               spotDiameter: strategy.fillSpotDiameter,
               outline: s.fillOutline)
-          : _computeFill(node.pathData!, transform, s, strategy);
-      if (fill != null) {
-        _fillToGcode(fill, vb, sPower, feedRateMmMin, strategy, buf);
-      }
+          : batch!.toolpath(strategy.fillSpotDiameter);
+      _fillToGcode(fill, vb, sPower, feedRateMmMin, strategy, buf);
     } else {
       final isCut = op == OperationType.cut;
       final offsetDelta = isCut ? strategy.cutOffsetDelta(s) : 0.0;
@@ -181,27 +193,9 @@ class GcodeGenerator {
 
   // ── Fill (scanline hatch + optional outline) ───────────────────────────────
 
-  /// Fill toolpath of one path in SVG space, or null if it doesn't parse.
-  static FillToolpath? _computeFill(
-    String pathData,
-    SvgAffine xform,
-    LayerSettings s,
-    GcodeStrategy strategy,
-  ) {
-    final Path rawPath;
-    try {
-      rawPath = parseSvgPathData(pathData);
-    } catch (_) {
-      return null;
-    }
-    return computeFillToolpath(rawPath.transform(xform.toFloat64()),
-        direction: s.fillDirection,
-        linesPerMm: s.linesPerMm,
-        spotDiameter: strategy.fillSpotDiameter,
-        outline: s.fillOutline);
-  }
-
   /// Emits [fill] (SVG space), flipping Y for the G-code coordinate system.
+  /// A short gap to the next segment of the same scanline is crossed at S0
+  /// (when the strategy allows it), a longer one with the tool off at rapid.
   static void _fillToGcode(
     FillToolpath fill,
     Rect vb,
@@ -212,19 +206,35 @@ class GcodeGenerator {
   ) {
     Offset toMachine(Offset p) => Offset(p.dx - vb.left, vb.bottom - p.dy);
 
+    String xy(Offset p) =>
+        'X${formatGcodeNumber(p.dx)} Y${formatGcodeNumber(p.dy)}';
+
     int? lastF;
+    Offset? burnEnd; // end of the previous segment while the tool is still on
     for (final line in fill.lines) {
       final a = toMachine(line.$1);
       final b = toMachine(line.$2);
-
-      buf.writeln('M5 S0');
-      buf.writeln('G0 X${formatGcodeNumber(a.dx)} Y${formatGcodeNumber(a.dy)}');
-      buf.writeln('${strategy.spindleOnCode} S$sPower');
       final fTag = (lastF == feedRate) ? '' : ' F$feedRate';
-      buf.writeln('G1 X${formatGcodeNumber(b.dx)} Y${formatGcodeNumber(b.dy)}$fTag');
+
+      final prev = burnEnd;
+      final bridge = prev != null &&
+          strategy.bridgesFillGaps &&
+          ((prev.dy == a.dy && a.dy == b.dy) ||
+              (prev.dx == a.dx && a.dx == b.dx)) &&
+          (a - prev).distance <= _maxFillBridgeMm;
+      if (bridge) {
+        buf.writeln('G1 ${xy(a)} S0');
+        buf.writeln('G1 ${xy(b)} S$sPower$fTag');
+      } else {
+        buf.writeln('M5 S0');
+        buf.writeln('G0 ${xy(a)}');
+        buf.writeln('${strategy.spindleOnCode} S$sPower');
+        buf.writeln('G1 ${xy(b)}$fTag');
+      }
       lastF = feedRate;
-      buf.writeln('M5 S0');
+      burnEnd = b;
     }
+    if (burnEnd != null) buf.writeln('M5 S0');
 
     if (fill.outline.isEmpty) return;
     buf.writeln('; outline pass');

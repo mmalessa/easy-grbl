@@ -4,13 +4,13 @@ import 'dart:ui';
 import 'package:flutter/scheduler.dart';
 import 'package:path_drawing/path_drawing.dart';
 import '../models/svg_document.dart';
-import '../models/layer_settings.dart';
 import '../machines/gcode/gcode_strategy.dart';
 import '../machines/machine_mode.dart';
 import '../models/operation_type.dart';
 import '../geometry/affine.dart';
 import 'gcode_format.dart';
 import '../geometry/fill_toolpath.dart';
+import '../geometry/fill_batches.dart';
 import '../geometry/negative_fill.dart';
 import 'grbl_service.dart';
 import '../geometry/path_offset.dart';
@@ -244,6 +244,7 @@ class GrblMockService extends GrblService {
   List<_Step> _collectSteps(SvgDocument doc) {
     final steps = <_Step>[];
     final strategy = GcodeStrategy.of(machineSettings);
+    final fillBatches = collectFillBatches(doc.roots);
 
     walkSvgNodes(doc.roots, (n, m, eff, effSettings) {
       final negative = isNegativeFillGroup(n);
@@ -253,6 +254,9 @@ class GrblMockService extends GrblService {
         return;
       }
       final op = negative ? OperationType.fill : eff!;
+      final batch = fillBatches[n];
+      if (op == OperationType.fill && !negative && batch == null) return;
+      final name = batch?.label ?? n.label;
       final passes = effectivePassesFor(op, effSettings);
       for (var pass = 0; pass < passes; pass++) {
         final fill = negative
@@ -265,8 +269,8 @@ class GrblMockService extends GrblService {
                     outline: n.settings.fillOutline),
                 doc.viewBox)
             : op == OperationType.fill
-                ? _sampleFill(n.pathData!, m, doc.viewBox, effSettings,
-                    strategy.fillSpotDiameter)
+                ? _subsampleFill(
+                    batch!.toolpath(strategy.fillSpotDiameter), doc.viewBox)
                 : null;
         final pts = fill != null
             ? fill.lines
@@ -276,8 +280,8 @@ class GrblMockService extends GrblService {
                     : 0.0);
         if (pts.isEmpty) continue;
         final label = passes > 1
-            ? '${op.label}: ${n.label} (pass ${pass + 1}/$passes)'
-            : '${op.label}: ${n.label}';
+            ? '${op.label}: $name (pass ${pass + 1}/$passes)'
+            : '${op.label}: $name';
         if (fill != null) {
           // Each pair of pts is one scanline: rapid to start, feed to end
           for (var i = 0; i < pts.length - 1; i += 2) {
@@ -288,7 +292,7 @@ class GrblMockService extends GrblService {
           // Outline pass after fill
           for (final outline in fill.outline) {
             if (outline.isNotEmpty) {
-              final outlineLabel = 'Fill outline: ${n.label}';
+              final outlineLabel = 'Fill outline: $name';
               steps.add((label: '', x: outline.first.dx, y: outline.first.dy));
               for (final pt in outline) {
                 steps.add((label: outlineLabel, x: pt.dx, y: pt.dy));
@@ -345,27 +349,6 @@ class GrblMockService extends GrblService {
   // Returns fill lines as [start, end, start, end, ...] pairs plus outline
   // contours, all in machine coords. Subsamples to at most 60 lines and ~20
   // points per outline so the animation doesn't run for too long.
-  ({List<Offset> lines, List<List<Offset>> outline}) _sampleFill(
-    String pathData,
-    SvgAffine xform,
-    Rect vb,
-    LayerSettings settings,
-    double spotDiameter,
-  ) {
-    try {
-      final rawPath = parseSvgPathData(pathData);
-      return _subsampleFill(
-          computeFillToolpath(rawPath.transform(xform.toFloat64()),
-              direction: settings.fillDirection,
-              linesPerMm: settings.linesPerMm,
-              spotDiameter: spotDiameter,
-              outline: settings.fillOutline),
-          vb);
-    } catch (_) {
-      return (lines: <Offset>[], outline: <List<Offset>>[]);
-    }
-  }
-
   ({List<Offset> lines, List<List<Offset>> outline}) _subsampleFill(
       FillToolpath fill, Rect vb) {
     Offset toMachine(Offset p) => Offset(p.dx - vb.left, vb.bottom - p.dy);

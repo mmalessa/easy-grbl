@@ -30,24 +30,47 @@ FillToolpath computeFillToolpath(
   required double linesPerMm,
   required double spotDiameter,
   required bool outline,
+}) =>
+    computeMergedFillToolpath([path],
+        direction: direction,
+        linesPerMm: linesPerMm,
+        spotDiameter: spotDiameter,
+        outline: outline);
+
+/// [computeFillToolpath] for several [shapes] burned as one raster: each
+/// scanline crosses all of them, and where shapes overlap the area — and the
+/// outline, which follows the union's edge — burns once. All hatching comes
+/// first, the outline after it.
+FillToolpath computeMergedFillToolpath(
+  List<Path> shapes, {
+  required FillDirection direction,
+  required double linesPerMm,
+  required double spotDiameter,
+  required bool outline,
 }) {
-  final edge = samplePathContours(path, step: _sampleStep, minDistSq: 1e-6);
-  final inner = PathOffset.insetFilledRegion(edge, spotDiameter / 2);
-
-  if (inner.isEmpty) {
-    return FillToolpath(
-      lines: computeFillLines(path, direction, linesPerMm,
-          inset: outline ? spotDiameter / 2 : 0.0),
-      outline: outline ? edge : const [],
-    );
+  final inners = <List<List<Offset>>>[];
+  final thin = <FillRegion>[];
+  final thinEdges = <List<Offset>>[];
+  for (final shape in shapes) {
+    final edge = samplePathContours(shape, step: _sampleStep, minDistSq: 1e-6);
+    if (edge.isEmpty) continue;
+    final inner = PathOffset.insetFilledRegion(edge, spotDiameter / 2);
+    if (inner.isNotEmpty) {
+      inners.add(inner);
+    } else {
+      thin.add((contours: edge, inset: outline ? spotDiameter / 2 : 0.0));
+      if (outline) thinEdges.addAll(edge);
+    }
   }
 
-  final innerPath = Path()..fillType = PathFillType.evenOdd;
-  for (final c in inner) {
-    innerPath.addPolygon(c, true);
-  }
+  final region = inners.length == 1
+      ? inners.single
+      : PathOffset.unionRegions(inners);
   return FillToolpath(
-    lines: computeFillLines(innerPath, direction, linesPerMm),
-    outline: outline ? inner : const [],
+    lines: computeFillLinesForRegions([
+      if (region.isNotEmpty) (contours: region, inset: 0.0),
+      ...thin,
+    ], direction, linesPerMm),
+    outline: outline ? [...region, ...thinEdges] : const [],
   );
 }

@@ -30,6 +30,9 @@ class MillGcodeStrategy extends GcodeStrategy {
   @override
   double get fillSpotDiameter => settings.toolDiameter;
 
+  @override
+  bool get bridgesFillGaps => false;
+
   // Only Cut has real Z motion; Engrave and Fill stay at Z0 (Follow-up 7).
   @override
   double? plungeDepth(OperationType op, LayerSettings s) =>

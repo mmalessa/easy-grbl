@@ -123,6 +123,28 @@ class PathOffset {
         subject: frame, clip: grown, fillRule: FillRule.nonZero));
   }
 
+  /// Union of [regions], each a list of closed contours as returned by
+  /// [insetFilledRegion] (outers and holes in opposite orientations). A hole
+  /// of one region stays filled where another region covers it. Every
+  /// returned contour is closed (first point repeated last).
+  static List<List<Offset>> unionRegions(List<List<List<Offset>>> regions) {
+    Paths64? acc;
+    for (final r in regions) {
+      final paths = <Path64>[
+        for (final c in r)
+          if (c.length >= 3) _toPath64(c),
+      ];
+      if (paths.isEmpty) continue;
+      // Non-zero is applied to subject and clip separately, so each region's
+      // holes cancel against its own outer only.
+      acc = acc == null
+          ? Clipper.union(subject: paths, fillRule: FillRule.nonZero)
+          : Clipper.union(
+              subject: acc, clip: paths, fillRule: FillRule.nonZero);
+    }
+    return acc == null ? const [] : _closedContours(acc);
+  }
+
   static Path64 _toPath64(List<Offset> pts) =>
       PathDExt.from([for (final p in pts) ...[p.dx, p.dy]])
           .scaledPath64(_scale);

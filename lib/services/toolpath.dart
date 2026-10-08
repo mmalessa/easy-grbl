@@ -1,12 +1,11 @@
 import 'dart:ui';
-import 'package:path_drawing/path_drawing.dart';
 import '../models/svg_document.dart';
 import '../models/operation_type.dart';
-import '../models/layer_settings.dart';
 import '../machines/gcode/gcode_strategy.dart';
 import '../machines/machine_settings.dart';
 import '../geometry/affine.dart';
 import '../geometry/contour_sampler.dart';
+import '../geometry/fill_batches.dart';
 import '../geometry/fill_toolpath.dart';
 import '../geometry/negative_fill.dart';
 import '../geometry/path_offset.dart';
@@ -52,6 +51,7 @@ ToolpathData? computeToolpath(SvgDocument doc,
   }
 
   final strategy = GcodeStrategy.of(machineSettings);
+  final fillBatches = collectFillBatches(doc.roots);
   walkSvgNodes(doc.roots, (node, transform, effectiveOp, effectiveSettings) {
     if (isNegativeFillGroup(node)) {
       final s = node.settings;
@@ -71,8 +71,10 @@ ToolpathData? computeToolpath(SvgDocument doc,
     }
     final op = effectiveOp!;
     if (op == OperationType.fill) {
-      _sampleFill(node.pathData!, transform, effectiveSettings,
-          strategy.fillSpotDiameter, addContour);
+      final batch = fillBatches[node];
+      if (batch != null) {
+        _addFill(batch.toolpath(strategy.fillSpotDiameter), addContour);
+      }
     } else {
       final offsetDelta = op == OperationType.cut
           ? strategy.cutOffsetDelta(effectiveSettings)
@@ -109,28 +111,6 @@ void _samplePath(
     }
     addContour(pts, color);
   }
-}
-
-void _sampleFill(
-  String pathData,
-  SvgAffine xform,
-  LayerSettings settings,
-  double spotDiameter,
-  void Function(List<Offset>, Color) addContour,
-) {
-  final Path rawPath;
-  try {
-    rawPath = parseSvgPathData(pathData);
-  } catch (_) {
-    return;
-  }
-  _addFill(
-      computeFillToolpath(rawPath.transform(xform.toFloat64()),
-          direction: settings.fillDirection,
-          linesPerMm: settings.linesPerMm,
-          spotDiameter: spotDiameter,
-          outline: settings.fillOutline),
-      addContour);
 }
 
 void _addFill(

@@ -64,8 +64,8 @@ void main() {
       const obj = Rect.fromLTWH(10, 10, 10, 8);
       final tp = _negative([Path()..addRect(obj)]);
       expect(tp.lines, isNotEmpty);
-      // Area frame + the ring around the object.
-      expect(tp.outline, hasLength(2));
+      // Only the ring around the object — no frame along the area's edge.
+      expect(tp.outline, hasLength(1));
       final pts = _burnPoints(tp);
       for (final p in pts) {
         expect(_distToRect(p, obj), greaterThanOrEqualTo(_r - _tol));
@@ -76,6 +76,24 @@ void main() {
           (c) => c.every((p) => _distToRect(p, obj) < 1));
       for (final p in ring) {
         expect(_distToRect(p, obj), closeTo(_r, _tol));
+      }
+    });
+
+    test('no obstacles: hatch only, no outline along the area edge', () {
+      final tp = _negative(const []);
+      expect(tp.lines, isNotEmpty);
+      expect(tp.outline, isEmpty);
+    });
+
+    test('obstacle touching the area edge: outline only along the obstacle',
+        () {
+      const obj = Rect.fromLTWH(0, 10, 10, 8); // flush with the left edge
+      final tp = _negative([Path()..addRect(obj)]);
+      expect(tp.outline, isNotEmpty);
+      for (final c in tp.outline) {
+        for (final p in c) {
+          expect(_distToRect(p, obj), closeTo(_r, _tol));
+        }
       }
     });
 

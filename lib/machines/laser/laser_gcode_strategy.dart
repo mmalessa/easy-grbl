@@ -24,6 +24,9 @@ class LaserGcodeStrategy extends GcodeStrategy {
   double get fillSpotDiameter => settings.laserSpotSize;
 
   @override
+  bool get bridgesFillGaps => true;
+
+  @override
   double? plungeDepth(OperationType op, LayerSettings s) => null;
 
   @override

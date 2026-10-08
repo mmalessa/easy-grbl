@@ -44,6 +44,8 @@ List<Path> negativeFillObstacles(SvgNode group, SvgAffine groupTransform) {
 /// [area], so the burn reaches the obstacles' edges but never enters them.
 /// Gaps narrower than the spot stay unburned — there is no edge fallback as
 /// in [computeFillToolpath], since that would burn onto an obstacle.
+/// The outline runs only around the obstacles: along the edge of [area] the
+/// hatch already ends cleanly, so the region's border there is left out.
 FillToolpath computeNegativeFillToolpath(
   Rect area,
   List<Path> obstacles, {
@@ -62,12 +64,53 @@ FillToolpath computeNegativeFillToolpath(
   );
   if (region.isEmpty) return const FillToolpath(lines: [], outline: []);
 
-  final regionPath = Path()..fillType = PathFillType.evenOdd;
-  for (final c in region) {
-    regionPath.addPolygon(c, true);
-  }
   return FillToolpath(
-    lines: computeFillLines(regionPath, direction, linesPerMm),
-    outline: outline ? region : const [],
+    lines: computeFillLinesForRegions(
+        [(contours: region, inset: 0.0)], direction, linesPerMm),
+    outline: outline
+        ? _withoutFrameEdges(region, area.deflate(spotDiameter / 2))
+        : const [],
   );
+}
+
+/// [contours] (closed) with every segment lying on an edge of [frame] cut
+/// out: a contour that is all frame disappears, one that runs partly along
+/// the frame (an obstacle touching the area's edge) becomes open runs.
+List<List<Offset>> _withoutFrameEdges(List<List<Offset>> contours, Rect frame) {
+  const eps = 2e-3; // above clipper's 0.001 mm rounding
+  bool on(double v, double edge) => (v - edge).abs() < eps;
+  bool onFrame(Offset a, Offset b) =>
+      (on(a.dx, frame.left) && on(b.dx, frame.left)) ||
+      (on(a.dx, frame.right) && on(b.dx, frame.right)) ||
+      (on(a.dy, frame.top) && on(b.dy, frame.top)) ||
+      (on(a.dy, frame.bottom) && on(b.dy, frame.bottom));
+
+  final out = <List<Offset>>[];
+  for (final c in contours) {
+    final n = c.length - 1; // segments; c[n] repeats c[0]
+    var start = -1;
+    for (var i = 0; i < n; i++) {
+      if (onFrame(c[i], c[i + 1])) {
+        start = i;
+        break;
+      }
+    }
+    if (start < 0) {
+      out.add(c);
+      continue;
+    }
+    // Walk once round from just after a frame segment, so no run wraps.
+    var run = <Offset>[];
+    for (var k = 1; k <= n; k++) {
+      final i = (start + k) % n;
+      if (onFrame(c[i], c[i + 1])) {
+        if (run.length >= 2) out.add(run);
+        run = <Offset>[];
+      } else {
+        if (run.isEmpty) run.add(c[i]);
+        run.add(c[i + 1]);
+      }
+    }
+  }
+  return out;
 }
