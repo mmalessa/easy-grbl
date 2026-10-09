@@ -223,21 +223,23 @@ class _LaserControl extends StatelessWidget {
                   child: SizedBox(
                     height: 28,
                     child: Slider(
-                      value: service.laserPowerPct.toDouble(),
-                      min: 1,
-                      max: 100,
-                      divisions: 99,
+                      value: service.laserPowerPct,
+                      min: 0,
+                      max: GrblService.laserPowerMaxPct,
+                      divisions: (GrblService.laserPowerMaxPct /
+                              GrblService.laserPowerStepPct)
+                          .round(),
                       onChanged: (v) =>
-                          service.setLaserPower(v.round(), apply: false),
-                      onChangeEnd: (v) => service.setLaserPower(v.round()),
+                          service.setLaserPower(v, apply: false),
+                      onChangeEnd: (v) => service.setLaserPower(v),
                     ),
                   ),
                 ),
               ),
               SizedBox(
-                width: 36,
+                width: 40,
                 child: Text(
-                  '${service.laserPowerPct}%',
+                  '${service.laserPowerPct.toStringAsFixed(1)}%',
                   textAlign: TextAlign.right,
                   style: TextStyle(
                       fontSize: 12, fontWeight: FontWeight.w700, color: color),

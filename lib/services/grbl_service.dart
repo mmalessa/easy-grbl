@@ -55,12 +55,23 @@ abstract class GrblService extends ChangeNotifier {
 
   // ── Manual laser (test fire / pointer) ───────────────────────────
   bool _laserOn = false;
-  int _laserPowerPct = 1;
-  bool get laserOn => _laserOn;
-  int get laserPowerPct => _laserPowerPct;
+  /// Manual laser power is meant for beam focusing and tool positioning, so
+  /// it is limited to a low range with 0.1 % resolution.
+  static const double laserPowerMaxPct = 2.0;
+  static const double laserPowerStepPct = 0.1;
 
-  int get _laserS =>
-      (machineSettings.laser.sMax * _laserPowerPct / 100).round();
+  // Stored in tenths of a percent to avoid floating-point drift.
+  int _laserPowerTenths = 10;
+  bool get laserOn => _laserOn;
+  double get laserPowerPct => _laserPowerTenths / 10;
+
+  /// `S` value for the manual laser; fractional when `sMax` is small
+  /// (GRBL accepts decimal `S` words).
+  String get _laserS {
+    final s = machineSettings.laser.sMax * _laserPowerTenths / 1000;
+    final str = s.toStringAsFixed(2);
+    return str.replaceFirst(RegExp(r'\.?0+$'), '');
+  }
 
   /// Turns the laser on at [laserPowerPct] or off. `G1` makes GRBL fire the
   /// laser while stationary when laser mode ($32=1) is enabled.
@@ -72,10 +83,12 @@ abstract class GrblService extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Sets the manual laser power (1–100 %). With [apply] the new power is
-  /// sent to the machine immediately if the laser is on.
-  void setLaserPower(int pct, {bool apply = true}) {
-    _laserPowerPct = pct.clamp(1, 100);
+  /// Sets the manual laser power (0–[laserPowerMaxPct] %, rounded to
+  /// [laserPowerStepPct]). With [apply] the new power is sent to the machine
+  /// immediately if the laser is on.
+  void setLaserPower(double pct, {bool apply = true}) {
+    _laserPowerTenths =
+        (pct * 10).round().clamp(0, (laserPowerMaxPct * 10).round());
     if (apply && _laserOn) sendCommand('G1 F100 M3 S$_laserS');
     notifyListeners();
   }
