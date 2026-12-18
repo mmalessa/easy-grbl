@@ -269,13 +269,8 @@ class GrblSerialService extends GrblService {
   @override
   void jog(double dx, double dy, double dz) {
     if (!isIdle) return;
-    final parts = <String>[];
-    if (dx != 0) parts.add('X${dx.toStringAsFixed(3)}');
-    if (dy != 0) parts.add('Y${dy.toStringAsFixed(3)}');
-    if (dz != 0) parts.add('Z${dz.toStringAsFixed(3)}');
-    if (parts.isEmpty) return;
-    final f = (stepMm * 60 * 10).round().clamp(100, 10000);
-    _sendRaw('\$J=G91 G21 ${parts.join(' ')} F$f');
+    final cmd = jogCommand(dx, dy, dz);
+    if (cmd != null) _sendRaw(cmd);
   }
 
   @override

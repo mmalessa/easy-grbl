@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import '../models/svg_document.dart';
 import '../machines/machine_settings.dart';
@@ -5,6 +7,7 @@ import '../machines/machine_mode.dart';
 import '../models/machine_state.dart';
 import '../models/job_state.dart';
 import 'comm_log.dart';
+import 'gcode_format.dart';
 
 export '../models/machine_state.dart' show MachineStatus, MachineStatusDisplay;
 export 'comm_log.dart' show LogEntry;
@@ -143,6 +146,31 @@ abstract class GrblService extends ChangeNotifier {
   void sendCommand(String cmd);
   void disconnect();
   void jog(double dx, double dy, double dz);
+
+  /// Jog speed (mm/s) for a relative move.
+  @protected
+  double jogSpeedFor(double dx, double dy, double dz) {
+    final common = machineSettings.common;
+    if (dz == 0) return common.jogSpeedXy;
+    if (dx == 0 && dy == 0) return common.jogSpeedZ;
+    return math.min(common.jogSpeedXy, common.jogSpeedZ);
+  }
+
+  /// GRBL jog command for a relative move, at the jog speeds from Machine
+  /// Settings (the slower one when Z moves together with X/Y). Null when
+  /// there is nothing to move.
+  @protected
+  String? jogCommand(double dx, double dy, double dz) {
+    final axes = [
+      if (dx != 0) 'X${formatGcodeNumber(dx)}',
+      if (dy != 0) 'Y${formatGcodeNumber(dy)}',
+      if (dz != 0) 'Z${formatGcodeNumber(dz)}',
+    ];
+    if (axes.isEmpty) return null;
+    final feed = math.max(1, (jogSpeedFor(dx, dy, dz) * 60).round());
+    return '\$J=G91 G21 ${axes.join(' ')} F$feed';
+  }
+
   void homeAll();
   void setOrigin();
   void startJob(SvgDocument document);

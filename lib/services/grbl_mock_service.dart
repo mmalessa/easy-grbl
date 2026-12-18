@@ -82,11 +82,8 @@ class GrblMockService extends GrblService {
   @override
   void jog(double dx, double dy, double dz) {
     if (!isIdle) return;
-    final cmd = '\$J=G91G21'
-        '${dx != 0 ? 'X${formatGcodeNumber(dx)}' : ''}'
-        '${dy != 0 ? 'Y${formatGcodeNumber(dy)}' : ''}'
-        '${dz != 0 ? 'Z${formatGcodeNumber(dz)}' : ''}'
-        'F3000';
+    final cmd = jogCommand(dx, dy, dz);
+    if (cmd == null) return;
     logTx(cmd);
     setMachineStatus(MachineStatus.jog);
     Future.delayed(const Duration(milliseconds: 140), () {

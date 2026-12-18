@@ -39,6 +39,10 @@ class _MachineSettingsDialogState extends State<_MachineSettingsDialog> {
       LaserSettingsForm(widget.current.laser, _speedUnit);
   late final MillSettingsForm _millForm =
       MillSettingsForm(widget.current.mill, _speedUnit);
+  late final _jogXyCtrl =
+      SpeedTextController(widget.current.common.jogSpeedXy, _speedUnit);
+  late final _jogZCtrl =
+      SpeedTextController(widget.current.common.jogSpeedZ, _speedUnit);
   late int _baudRate = widget.current.common.defaultBaudRate;
 
   bool _queryingDevice = false;
@@ -63,18 +67,29 @@ class _MachineSettingsDialogState extends State<_MachineSettingsDialog> {
   void dispose() {
     _laserForm.dispose();
     _millForm.dispose();
+    _jogXyCtrl.dispose();
+    _jogZCtrl.dispose();
     super.dispose();
   }
 
-  bool get _isValid => _machineType == MachineType.laser
-      ? _laserForm.isValid
-      : _millForm.isValid;
+  bool get _isValid =>
+      _jogXyCtrl.mmS != null &&
+      _jogZCtrl.mmS != null &&
+      (_machineType == MachineType.laser
+          ? _laserForm.isValid
+          : _millForm.isValid);
 
   // Both parts are rebuilt from their forms (as the original dialog did), so
   // the inactive mode's values round-trip through the same parse/clamp.
   MachineSettings _buildResult() => widget.current.copyWith(
         common: CommonSettings(
-            defaultBaudRate: _baudRate, speedUnit: _speedUnit),
+          defaultBaudRate: _baudRate,
+          speedUnit: _speedUnit,
+          jogSpeedXy: (_jogXyCtrl.mmS ?? widget.current.common.jogSpeedXy)
+              .clamp(0.1, 1000.0),
+          jogSpeedZ: (_jogZCtrl.mmS ?? widget.current.common.jogSpeedZ)
+              .clamp(0.1, 1000.0),
+        ),
         laser: _laserForm.result(widget.current.laser),
         mill: _millForm.result(widget.current.mill),
       );
@@ -83,7 +98,8 @@ class _MachineSettingsDialogState extends State<_MachineSettingsDialog> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return ListenableBuilder(
-      listenable: Listenable.merge([_laserForm, _millForm]),
+      listenable: Listenable.merge(
+          [_laserForm, _millForm, _jogXyCtrl, _jogZCtrl]),
       builder: (context, _) => AlertDialog(
         title: Row(children: [
           Icon(Icons.settings, size: 18, color: cs.onSurface.withValues(alpha: 0.7)),
@@ -104,6 +120,11 @@ class _MachineSettingsDialogState extends State<_MachineSettingsDialog> {
                   LaserSettingsSection(form: _laserForm)
                 else
                   MillSettingsSection(form: _millForm),
+                const SizedBox(height: 20),
+                settingsSectionHeader('JOG', cs),
+                _jogSpeedRow('Jog speed XY', _jogXyCtrl, cs),
+                const SizedBox(height: 14),
+                _jogSpeedRow('Jog speed Z', _jogZCtrl, cs),
                 const SizedBox(height: 20),
                 settingsSectionHeader('UNITS', cs),
                 _speedUnitRow(cs),
@@ -185,6 +206,18 @@ class _MachineSettingsDialogState extends State<_MachineSettingsDialog> {
     );
   }
 
+  Widget _jogSpeedRow(
+          String label, SpeedTextController ctrl, ColorScheme cs) =>
+      numericSettingRow(
+        label,
+        ctrl,
+        cs: cs,
+        width: 80,
+        decimal: true,
+        unit: ctrl.unit.label,
+        isValid: ctrl.mmS != null,
+      );
+
   Widget _speedUnitRow(ColorScheme cs) => Row(
         children: [
           settingsFieldLabel('Speed', cs),
@@ -201,6 +234,8 @@ class _MachineSettingsDialogState extends State<_MachineSettingsDialog> {
               _speedUnit = v!;
               _laserForm.speedUnit = v;
               _millForm.speedUnit = v;
+              _jogXyCtrl.unit = v;
+              _jogZCtrl.unit = v;
             }),
           ),
         ],

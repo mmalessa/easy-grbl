@@ -30,6 +30,8 @@ const _constructorDefaults = <String, Object>{
   'travelFeedRate': 25.0,
   'defaultBaudRate': 115200,
   'speedUnit': 'mmPerSec',
+  'jogSpeedXy': 50.0,
+  'jogSpeedZ': 5.0,
 };
 
 final _firstRunDefaults = <String, Object>{
@@ -66,6 +68,8 @@ const customSettingsMap = <String, Object>{
   'travelFeedRate': 30.5,
   'defaultBaudRate': 250000,
   'speedUnit': 'mmPerMin',
+  'jogSpeedXy': 33.33,
+  'jogSpeedZ': 2.52,
 };
 
 void main() {

@@ -18,7 +18,7 @@ void main() {
       'cutSpindleSpeed', 'cutFeedRate', 'fillSpindleSpeed', 'fillFeedRate',
     });
     expect(const CommonSettings().toMap().keys.toSet(),
-        {'defaultBaudRate', 'speedUnit'});
+        {'defaultBaudRate', 'speedUnit', 'jogSpeedXy', 'jogSpeedZ'});
   });
 
   test('copyWith replaces only the given part', () {
