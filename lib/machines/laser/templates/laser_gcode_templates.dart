@@ -10,6 +10,12 @@ class LaserGcodeTemplates {
   static String _speed(int mmMin, SpeedUnit unit) =>
       '${unit.format(unit.fromMmS(mmMin / 60.0))} ${unit.label}';
 
+  /// Millimetre value with up to 2 decimals, trailing zeros dropped (4, 0.5).
+  static String _mm(double v) => v
+      .toStringAsFixed(2)
+      .replaceFirst(RegExp(r'0+$'), '')
+      .replaceFirst(RegExp(r'\.$'), '');
+
   /// Focus Test — horizontal lines at varying Z heights.
   ///
   /// Middle line at Z=0. Lines above at Z+step … +Zmax,
@@ -25,8 +31,8 @@ class LaserGcodeTemplates {
 
     buf
       ..writeln('; Focus Test — EasyGRBL')
-      ..writeln('; ${cfg.lineCount} horizontal lines × ${cfg.widthMm.toStringAsFixed(0)} mm long')
-      ..writeln('; Spacing: ${cfg.lineSpacing.toStringAsFixed(1)} mm')
+      ..writeln('; ${cfg.lineCount} horizontal lines × ${_mm(cfg.widthMm)} mm long')
+      ..writeln('; Spacing: ${_mm(cfg.lineSpacing)} mm')
       ..writeln('; Z step: ${cfg.zStep.toStringAsFixed(2)} mm')
       ..writeln('; Power: ${cfg.powerPercent}%  (S$sVal / S$smax)')
       ..writeln('; Speed: ${_speed(cfg.speedMmMin, speedUnit)}')
@@ -38,14 +44,14 @@ class LaserGcodeTemplates {
       ..writeln();
 
     for (var i = 0; i < cfg.lineCount; i++) {
-      final y = i;
+      final y = _mm(i * cfg.lineSpacing);
       final z = (i - half) * cfg.zStep;
       buf
         ..writeln('; line Y=$y  Z=${z.toStringAsFixed(2)}')
         ..writeln('G0 X0 Y$y')
         ..writeln('G0 Z${z.toStringAsFixed(2)}')
         ..writeln('${s.laserMode.gcode} S$sVal')
-        ..writeln('G1 X${cfg.widthMm.toStringAsFixed(0)} F${cfg.speedMmMin}')
+        ..writeln('G1 X${_mm(cfg.widthMm)} F${cfg.speedMmMin}')
         ..writeln('M5')
         ..writeln();
     }

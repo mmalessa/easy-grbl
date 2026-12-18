@@ -14,7 +14,7 @@ void main() {
     expect(doc.roots[4].label, 'Z=0.0');
     expect(doc.roots[4].settings.operationType, OperationType.cut);
     expect(doc.roots[0].settings.operationType, OperationType.engrave);
-    expect(doc.viewBox, const Rect.fromLTWH(0, 0, 9, 8));
+    expect(doc.viewBox, const Rect.fromLTWH(0, 0, 4, 4));
   });
 
   test('kerf test document: one line per power level', () {

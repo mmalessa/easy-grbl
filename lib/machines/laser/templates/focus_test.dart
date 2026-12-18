@@ -15,12 +15,14 @@ class FocusTestConfig {
   const FocusTestConfig({
     this.powerPercent = 60,
     this.speedMmMin = 3000,
-    this.widthMm = 9,
-    this.lineSpacing = 1.0,
+    this.widthMm = 4,
+    this.lineSpacing = 0.5,
     this.zStep = 0.1,
   });
 
-  int get lineCount => (widthMm / lineSpacing).round();
+  /// The test is square: lines span [widthMm] in X and are spread over
+  /// [widthMm] in Y, so both edges (Y=0 and Y=widthMm) get a line.
+  int get lineCount => (widthMm / lineSpacing).round() + 1;
   double get zRange => ((lineCount - 1) / 2).floor() * zStep;
 
   FocusTestConfig copyWith({
@@ -45,7 +47,7 @@ SvgDocument buildFocusTestDocument(FocusTestConfig cfg) {
   final nodes = <SvgNode>[];
   final half = ((cfg.lineCount - 1) / 2).floor();
   for (var i = 0; i < cfg.lineCount; i++) {
-    final svgY = (cfg.lineCount - 1) - i;
+    final svgY = ((cfg.lineCount - 1) - i) * cfg.lineSpacing;
     final z = (i - half) * cfg.zStep;
     nodes.add(SvgNode(
       id: 'line_$i',
@@ -57,7 +59,7 @@ SvgDocument buildFocusTestDocument(FocusTestConfig cfg) {
       ),
     ));
   }
-  final h = cfg.lineCount - 1.0;
+  final h = (cfg.lineCount - 1) * cfg.lineSpacing;
   return SvgDocument(
     roots: nodes,
     viewBox: Rect.fromLTWH(0, 0, cfg.widthMm, h),

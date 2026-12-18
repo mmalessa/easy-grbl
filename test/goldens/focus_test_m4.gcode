@@ -1,6 +1,6 @@
 ; Focus Test — EasyGRBL
-; 9 horizontal lines × 9 mm long
-; Spacing: 1.0 mm
+; 9 horizontal lines × 4 mm long
+; Spacing: 0.5 mm
 ; Z step: 0.10 mm
 ; Power: 60%  (S153 / S255)
 ; Speed: 3000 mm/min
@@ -14,63 +14,63 @@ G0 X0 Y0 ; HOME
 G0 X0 Y0
 G0 Z-0.40
 M4 S153
-G1 X9 F3000
+G1 X4 F3000
 M5
 
-; line Y=1  Z=-0.30
-G0 X0 Y1
+; line Y=0.5  Z=-0.30
+G0 X0 Y0.5
 G0 Z-0.30
 M4 S153
-G1 X9 F3000
+G1 X4 F3000
 M5
 
-; line Y=2  Z=-0.20
-G0 X0 Y2
+; line Y=1  Z=-0.20
+G0 X0 Y1
 G0 Z-0.20
 M4 S153
-G1 X9 F3000
+G1 X4 F3000
 M5
 
-; line Y=3  Z=-0.10
-G0 X0 Y3
+; line Y=1.5  Z=-0.10
+G0 X0 Y1.5
 G0 Z-0.10
 M4 S153
-G1 X9 F3000
+G1 X4 F3000
 M5
 
-; line Y=4  Z=0.00
-G0 X0 Y4
+; line Y=2  Z=0.00
+G0 X0 Y2
 G0 Z0.00
 M4 S153
-G1 X9 F3000
+G1 X4 F3000
 M5
 
-; line Y=5  Z=0.10
-G0 X0 Y5
+; line Y=2.5  Z=0.10
+G0 X0 Y2.5
 G0 Z0.10
 M4 S153
-G1 X9 F3000
+G1 X4 F3000
 M5
 
-; line Y=6  Z=0.20
-G0 X0 Y6
+; line Y=3  Z=0.20
+G0 X0 Y3
 G0 Z0.20
 M4 S153
-G1 X9 F3000
+G1 X4 F3000
 M5
 
-; line Y=7  Z=0.30
-G0 X0 Y7
+; line Y=3.5  Z=0.30
+G0 X0 Y3.5
 G0 Z0.30
 M4 S153
-G1 X9 F3000
+G1 X4 F3000
 M5
 
-; line Y=8  Z=0.40
-G0 X0 Y8
+; line Y=4  Z=0.40
+G0 X0 Y4
 G0 Z0.40
 M4 S153
-G1 X9 F3000
+G1 X4 F3000
 M5
 
 G0 X0 Y0 Z0 ; HOME
