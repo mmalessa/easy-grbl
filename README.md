@@ -4,7 +4,7 @@
 
 Desktop application for controlling CNC and laser machines via the GRBL firmware. Designed for Linux and Windows.
 
-<img width="1282" height="745" alt="Image" src="https://github.com/user-attachments/assets/28d3ade3-6e16-412c-a525-5cceb7c56235" />
+<img width="1282" height="785" alt="Image" src="https://github.com/user-attachments/assets/744d0cc3-18e4-46e7-a41c-2dd8f75da05b" />
 
 ---
 
