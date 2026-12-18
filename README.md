@@ -77,6 +77,10 @@ sudo apt install ./dist/easy-grbl_<version>_<distro>_amd64.deb
 `<distro>` is the system the package was built on (e.g. `ubuntu24.04`); it
 runs on that release and newer ones.
 
+Pushing a version tag (e.g. `1.0.11`, matching `pubspec.yaml`) builds the
+same package on GitHub and attaches it to a release — see
+`.github/workflows/release-linux.yml`.
+
 `dist-windows` packages an MSIX installer via the `msix` pub package
 (config in `pubspec.yaml` under `msix_config:`). It must run on an actual
 Windows machine (or CI) — Flutter can't cross-compile the Windows build
