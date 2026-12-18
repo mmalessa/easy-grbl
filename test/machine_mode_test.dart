@@ -7,6 +7,8 @@ import 'package:easy_grbl/machines/machine_settings.dart';
 import 'package:easy_grbl/machines/mill/mill_settings.dart';
 import 'package:easy_grbl/models/operation_type.dart';
 import 'package:easy_grbl/services/grbl_mock_service.dart';
+import 'package:easy_grbl/widgets/code_panel.dart';
+import 'package:easy_grbl/widgets/jog_panel.dart';
 import 'package:easy_grbl/widgets/main_app_bar.dart';
 import 'package:easy_grbl/widgets/right_panel.dart';
 
@@ -124,4 +126,34 @@ void main() {
     ));
     expect(find.text('Machine · CNC mill'), findsOneWidget);
   });
+
+  for (final (height, scrolls) in [(400.0, true), (1200.0, false)]) {
+    testWidgets('RightPanel at window height $height', (tester) async {
+      tester.view.physicalSize = Size(290, height);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final grbl = GrblMockService();
+      addTearDown(grbl.dispose);
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: RightPanel(
+              document: null, service: grbl, machineType: MachineType.laser),
+        ),
+      ));
+      final scroll = tester.state<ScrollableState>(find
+          .descendant(
+              of: find.byType(SingleChildScrollView),
+              matching: find.byType(Scrollable))
+          .first);
+      expect(scroll.position.maxScrollExtent > 0, scrolls);
+
+      // The last section can be brought fully into view.
+      scroll.position.jumpTo(scroll.position.maxScrollExtent);
+      await tester.pump();
+      expect(tester.getBottomLeft(find.byType(JogPanel)).dy,
+          moreOrLessEquals(height));
+      expect(tester.getSize(find.byType(CodePanel)).height,
+          scrolls ? 100 : greaterThan(100));
+    });
+  }
 }

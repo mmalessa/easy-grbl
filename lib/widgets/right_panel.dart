@@ -16,6 +16,8 @@ class RightPanel extends StatelessWidget {
   final VoidCallback? onStartJob;
   final VoidCallback? onExportGcode;
 
+  static const _minCodeHeight = 100.0;
+
   const RightPanel({
     super.key,
     required this.document,
@@ -31,54 +33,79 @@ class RightPanel extends StatelessWidget {
     final profile = machineType.profile;
     return Container(
       color: Theme.of(context).colorScheme.surface,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // ── Machine ──────────────────────────────────────────────────
-          PanelSectionHeader(
-            title: 'Machine · ${profile.displayName}',
-            icon: profile.icon,
-          ),
-          _MachinePanel(service: service, onToggleConnect: onToggleConnect),
-          if (machineType == MachineType.laser) _LaserControl(service: service),
+      // Code takes the spare height; when the window is too low for all
+      // sections, the whole panel scrolls instead of being cut off.
+      child: LayoutBuilder(
+        builder: (context, constraints) => SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+            child: IntrinsicHeight(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // ── Machine ──────────────────────────────────────────────────
+                  PanelSectionHeader(
+                    title: 'Machine · ${profile.displayName}',
+                    icon: profile.icon,
+                  ),
+                  _MachinePanel(service: service, onToggleConnect: onToggleConnect),
 
-          // ── Run Job ──────────────────────────────────────────────────
-          const Divider(height: 1, thickness: 1),
-          PanelSectionHeader(
-            title: 'Run Job',
-            icon: Icons.play_circle_outline,
-          ),
-          RunPanel(
-            document: document,
-            service: service,
-            onStartJob: onStartJob,
-            onExportGcode: onExportGcode,
-          ),
+                  // ── Run Job ──────────────────────────────────────────────────
+                  const Divider(height: 1, thickness: 1),
+                  PanelSectionHeader(
+                    title: 'Run Job',
+                    icon: Icons.play_circle_outline,
+                  ),
+                  RunPanel(
+                    document: document,
+                    service: service,
+                    onStartJob: onStartJob,
+                    onExportGcode: onExportGcode,
+                  ),
 
-          // ── Code ─────────────────────────────────────────────────────
-          const Divider(height: 1, thickness: 1),
-          PanelSectionHeader(
-            title: 'Code',
-            icon: Icons.terminal,
-          ),
-          Expanded(child: CodePanel(service: service)),
+                  // ── Code ─────────────────────────────────────────────────────
+                  const Divider(height: 1, thickness: 1),
+                  PanelSectionHeader(
+                    title: 'Code',
+                    icon: Icons.terminal,
+                  ),
+                  Expanded(
+                    child: SizedBox(
+                      height: _minCodeHeight,
+                      child: CodePanel(service: service),
+                    ),
+                  ),
 
-          // ── Position ─────────────────────────────────────────────────
-          const Divider(height: 1, thickness: 1),
-          PanelSectionHeader(
-            title: 'Position',
-            icon: Icons.my_location_outlined,
-          ),
-          PositionPanel(service: service),
+                  // ── Laser ────────────────────────────────────────────────────
+                  if (machineType == MachineType.laser) ...[
+                    const Divider(height: 1, thickness: 1),
+                    PanelSectionHeader(
+                      title: 'Laser',
+                      icon: Icons.lightbulb_outline,
+                    ),
+                    _LaserControl(service: service),
+                  ],
 
-          // ── Jog ──────────────────────────────────────────────────────
-          const Divider(height: 1, thickness: 1),
-          PanelSectionHeader(
-            title: 'Jog',
-            icon: Icons.gamepad_outlined,
+                  // ── Position ─────────────────────────────────────────────────
+                  const Divider(height: 1, thickness: 1),
+                  PanelSectionHeader(
+                    title: 'Position',
+                    icon: Icons.my_location_outlined,
+                  ),
+                  PositionPanel(service: service),
+
+                  // ── Jog ──────────────────────────────────────────────────────
+                  const Divider(height: 1, thickness: 1),
+                  PanelSectionHeader(
+                    title: 'Jog',
+                    icon: Icons.gamepad_outlined,
+                  ),
+                  JogPanel(service: service),
+                ],
+              ),
+            ),
           ),
-          JogPanel(service: service),
-        ],
+        ),
       ),
     );
   }
@@ -136,15 +163,17 @@ class _MachinePanel extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 7),
-              Text(
-                statusLabel,
-                style: TextStyle(
-                  fontSize: 11,
-                  color: connected ? btnColor : cs.onSurfaceVariant,
-                  fontWeight: connected ? FontWeight.w600 : FontWeight.normal,
+              Expanded(
+                child: Text(
+                  statusLabel,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: connected ? btnColor : cs.onSurfaceVariant,
+                    fontWeight: connected ? FontWeight.w600 : FontWeight.normal,
+                  ),
                 ),
               ),
-              const Spacer(),
               SizedBox(
                 height: 28,
                 child: FilledButton.icon(
@@ -196,7 +225,7 @@ class _LaserControl extends StatelessWidget {
         final color = on ? _onColor : cs.primary;
 
         return Padding(
-          padding: const EdgeInsets.fromLTRB(4, 0, 10, 8),
+          padding: const EdgeInsets.fromLTRB(4, 6, 10, 8),
           child: Row(
             children: [
               IconButton(
