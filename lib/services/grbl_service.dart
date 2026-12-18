@@ -41,7 +41,12 @@ abstract class GrblService extends ChangeNotifier {
         v == MachineStatus.homing ||
         v == MachineStatus.alarm) {
       _laserOn = false;
+      _toolOffWhenIdle = false;
+      _toolKnownOff = false;
     }
+    if (v == MachineStatus.idle && _toolOffWhenIdle) turnToolOff();
+    // An alarm means GRBL may have lost its position.
+    if (v == MachineStatus.alarm) _homeSet = false;
   }
   double get stepMm => _machine.stepMm;
   set stepMm(double v) => _machine.stepMm = v;
@@ -50,14 +55,34 @@ abstract class GrblService extends ChangeNotifier {
   bool get connected => _machine.connected;
   set connected(bool v) {
     _machine.connected = v;
-    if (!v) _laserOn = false;
+    _toolKnownOff = false;
+    if (!v) {
+      _laserOn = false;
+      _toolOffWhenIdle = false;
+      _homeSet = false;
+    }
   }
+
+  // Whether home was set with [setOrigin] on this connection and can still be
+  // trusted (no alarm or controller restart since).
+  bool _homeSet = false;
+  bool get homeSet => _homeSet;
+  @protected
+  set homeSet(bool v) => _homeSet = v;
 
   // ── Machine configuration ──────────────────────────────────────────
   MachineSettings machineSettings = const MachineSettings();
 
   // ── Manual laser (test fire / pointer) ───────────────────────────
   bool _laserOn = false;
+
+  // GRBL rejects M5 (error:9) while jogging, so it is held back until the
+  // machine next reports Idle.
+  bool _toolOffWhenIdle = false;
+
+  /// The laser was told to go off during a jog and will when the jog ends.
+  bool get laserOffPending => _laserOn && _toolOffWhenIdle;
+
   /// Manual laser power is meant for beam focusing and tool positioning, so
   /// it is limited to a low range with 0.1 % resolution.
   static const double laserPowerMaxPct = 2.0;
@@ -81,8 +106,18 @@ abstract class GrblService extends ChangeNotifier {
   void setLaserOn(bool on) {
     if (on && !isIdle) return;
     if (!on && !_laserOn) return;
-    _laserOn = on;
-    sendCommand(on ? 'G1 F100 M3 S$_laserS' : 'M5 S0');
+    if (!on && status == MachineStatus.jog) {
+      turnToolOffWhenIdle();
+      notifyListeners();
+      return;
+    }
+    if (on) {
+      _laserOn = true;
+      _toolKnownOff = false;
+      sendCommand('G1 F100 M3 S$_laserS');
+    } else {
+      turnToolOff();
+    }
     notifyListeners();
   }
 
@@ -169,6 +204,98 @@ abstract class GrblService extends ChangeNotifier {
     if (axes.isEmpty) return null;
     final feed = math.max(1, (jogSpeedFor(dx, dy, dz) * 60).round());
     return '\$J=G91 G21 ${axes.join(' ')} F$feed';
+  }
+
+  /// Commands that jog to the absolute work position [tx], [ty]. A mill is
+  /// first raised to its safe height, so the bit is not dragged through the
+  /// material; a laser keeps its Z (focus).
+  @protected
+  List<String> jogToCommands(double tx, double ty) {
+    final common = machineSettings.common;
+    String feed(double mmPerSec) => 'F${math.max(1, (mmPerSec * 60).round())}';
+    return [
+      if (_mustRaiseZ)
+        '\$J=G90 G21 Z${formatGcodeNumber(machineSettings.mill.safeHeight)} '
+            '${feed(common.jogSpeedZ)}',
+      '\$J=G90 G21 X${formatGcodeNumber(tx)} Y${formatGcodeNumber(ty)} '
+          '${feed(common.jogSpeedXy)}',
+    ];
+  }
+
+  bool get _mustRaiseZ =>
+      machineSettings.machineType == MachineType.mill &&
+      z < machineSettings.mill.safeHeight;
+
+  /// Z at the end of a [jogTo].
+  @protected
+  double get jogToZ => _mustRaiseZ ? machineSettings.mill.safeHeight : z;
+
+  /// Jogs to the absolute work position [tx], [ty] (mm from home).
+  void jogTo(double tx, double ty) {
+    if (!isIdle) return;
+    prepareToolForJog();
+    jogToCommands(tx, ty).forEach(sendCommand);
+  }
+
+  /// The machine is moving: a jog, a job or a move home.
+  bool get isMoving =>
+      connected &&
+      (status == MachineStatus.jog ||
+          status == MachineStatus.run ||
+          status == MachineStatus.homing);
+
+  /// Stops whatever is moving and switches the laser/spindle off. A jog is
+  /// cancelled cleanly and keeps its position; anything else needs
+  /// [stopJob]'s soft reset, which switches the tool off by itself.
+  void stopMotion() {
+    if (isJobActive || status == MachineStatus.homing) {
+      stopJob();
+    } else {
+      logTx('0x85 ; jog cancel');
+      cancelJog();
+    }
+  }
+
+  /// Sends GRBL's real-time jog cancel (ignored by GRBL when not jogging) and
+  /// switches the tool off once the machine is idle.
+  @protected
+  void cancelJog();
+
+  @protected
+  void turnToolOffWhenIdle() => _toolOffWhenIdle = true;
+
+  @protected
+  void turnToolOff() {
+    _toolOffWhenIdle = false;
+    _laserBeforeOff = _laserOn;
+    _laserOn = false;
+    _toolKnownOff = true;
+    sendCommand('M5 S0');
+  }
+
+  bool _laserBeforeOff = false;
+
+  // M5 was sent and nothing could have switched the tool on since.
+  bool _toolKnownOff = false;
+
+  /// Call before every jog: jogging is for positioning, so the tool must be
+  /// off unless the user lit the laser on purpose (as a low-power pointer).
+  /// M5 is skipped when it would be redundant, which keeps quick stepping
+  /// from sending it into a jog that is still running.
+  @protected
+  void prepareToolForJog() {
+    final pointer =
+        _laserOn && machineSettings.machineType == MachineType.laser;
+    if (!pointer && !_toolKnownOff) turnToolOff();
+  }
+
+  /// GRBL refused the last `M5`: the laser is as it was; retry when idle.
+  @protected
+  void toolOffRejected() {
+    _laserOn = _laserBeforeOff;
+    _toolKnownOff = false;
+    _toolOffWhenIdle = true;
+    notifyListeners();
   }
 
   void homeAll();

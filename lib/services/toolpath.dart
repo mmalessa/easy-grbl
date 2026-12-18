@@ -11,6 +11,33 @@ import '../geometry/negative_fill.dart';
 import '../geometry/path_offset.dart';
 import '../geometry/svg_node_walker.dart';
 
+/// Extent of the planned work on [doc]: what [toolpath] burns or cuts or,
+/// before any operation is assigned, all enabled objects of the drawing.
+/// Null when the document has nothing to show.
+JobExtent? computeJobExtent(SvgDocument doc, ToolpathData? toolpath) {
+  final planned = toolpath?.extentIn(doc.viewBox);
+  if (planned != null) return planned;
+  final drawing = Path();
+  walkSvgNodes(doc.roots, (node, transform, _, _) {
+    final pathData = node.pathData;
+    if (pathData == null) return;
+    for (final pts in sampleContours(pathData,
+        step: _step, minDistSq: 0.04, map: transform.apply)) {
+      drawing.addPolygon(pts, false);
+    }
+  });
+  return ToolpathData(
+    rapidPath: Path(),
+    feeds: {
+      if (drawing.computeMetrics().isNotEmpty)
+        OperationType.skip.color: drawing,
+    },
+  ).extentIn(doc.viewBox);
+}
+
+/// Extent of the planned work in machine coordinates (mm from home, Y up).
+typedef JobExtent = ({double left, double right, double bottom, double top});
+
 /// Pre-baked toolpath for canvas rendering. All coordinates are in SVG space.
 class ToolpathData {
   /// Rapid (laser-off) moves — G0 transitions between contours.
@@ -22,6 +49,21 @@ class ToolpathData {
   const ToolpathData({required this.rapidPath, required this.feeds});
 
   bool get isEmpty => feeds.isEmpty;
+
+  /// Bounding box of everything the tool will burn or cut (rapid moves
+  /// excluded) for a document with [viewBox]; null when there is nothing.
+  JobExtent? extentIn(Rect viewBox) {
+    if (isEmpty) return null;
+    final b = feeds.values
+        .map((p) => p.getBounds())
+        .reduce((a, b) => a.expandToInclude(b));
+    return (
+      left: b.left - viewBox.left,
+      right: b.right - viewBox.left,
+      bottom: viewBox.bottom - b.bottom,
+      top: viewBox.bottom - b.top,
+    );
+  }
 }
 
 /// Computes a [ToolpathData] for [doc] in SVG coordinate space (no Y-flip).

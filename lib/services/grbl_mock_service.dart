@@ -48,6 +48,10 @@ class GrblMockService extends GrblService {
 
   @override
   void disconnect() {
+    if (_moveTimer?.isActive ?? false) {
+      _moveTimer!.cancel();
+      status = MachineStatus.idle;
+    }
     connected = false;
     notifyListeners();
   }
@@ -84,17 +88,60 @@ class GrblMockService extends GrblService {
     if (!isIdle) return;
     final cmd = jogCommand(dx, dy, dz);
     if (cmd == null) return;
+    prepareToolForJog();
     logTx(cmd);
-    setMachineStatus(MachineStatus.jog);
-    Future.delayed(const Duration(milliseconds: 140), () {
-      if (_disposed) return;
-      if (status != MachineStatus.jog) return;
-      x = _round(x + dx);
-      y = _round(y + dy);
-      z = _round(z + dz);
-      logRx('ok');
-      setMachineStatus(MachineStatus.idle);
+    _simulateMove(MachineStatus.jog, x + dx, y + dy, z + dz,
+        mmPerSec: jogSpeedFor(dx, dy, dz));
+  }
+
+  @override
+  void jogTo(double tx, double ty) {
+    if (!isIdle) return;
+    prepareToolForJog();
+    jogToCommands(tx, ty).forEach(sendCommand);
+    _simulateMove(MachineStatus.jog, tx, ty, jogToZ,
+        mmPerSec: machineSettings.common.jogSpeedXy);
+  }
+
+  static const _rapidMmPerSec = 100.0;
+  static const _moveTick = Duration(milliseconds: 40);
+  Timer? _moveTimer;
+
+  /// Moves in a straight line to the target over a realistic time.
+  void _simulateMove(MachineStatus moveStatus, double tx, double ty, double tz,
+      {required double mmPerSec}) {
+    final (sx, sy, sz) = (x, y, z);
+    final distance = math.sqrt(
+        math.pow(tx - sx, 2) + math.pow(ty - sy, 2) + math.pow(tz - sz, 2));
+    final ticks = math.max(
+        3, (distance / mmPerSec * 1000 / _moveTick.inMilliseconds).ceil());
+    setMachineStatus(moveStatus);
+    _moveTimer?.cancel();
+    _moveTimer = Timer.periodic(_moveTick, (timer) {
+      final t = timer.tick / ticks;
+      final done = t >= 1 || status != moveStatus;
+      if (status == moveStatus) {
+        x = _round(t >= 1 ? tx : sx + (tx - sx) * t);
+        y = _round(t >= 1 ? ty : sy + (ty - sy) * t);
+        z = _round(t >= 1 ? tz : sz + (tz - sz) * t);
+      }
+      if (!done) {
+        notifyListeners();
+        return;
+      }
+      timer.cancel();
+      if (t >= 1) {
+        logRx('ok');
+        setMachineStatus(MachineStatus.idle);
+      }
     });
+  }
+
+  @override
+  void cancelJog() {
+    _moveTimer?.cancel();
+    turnToolOffWhenIdle();
+    setMachineStatus(MachineStatus.idle);
   }
 
   @override
@@ -102,13 +149,7 @@ class GrblMockService extends GrblService {
     if (!connected) return;
     _jobTimer?.cancel();
     logTx('G0 X0 Y0 Z0');
-    setMachineStatus(MachineStatus.run);
-    Future.delayed(const Duration(milliseconds: 400), () {
-      if (_disposed) return;
-      x = 0; y = 0; z = 0;
-      logRx('ok');
-      setMachineStatus(MachineStatus.idle);
-    });
+    _simulateMove(MachineStatus.run, 0, 0, 0, mmPerSec: _rapidMmPerSec);
   }
 
   @override
@@ -117,6 +158,7 @@ class GrblMockService extends GrblService {
     logTx('G10 L20 P1 X0 Y0 Z0');
     logRx('ok');
     x = 0; y = 0; z = 0;
+    homeSet = true;
     notifyListeners();
   }
 
@@ -183,6 +225,7 @@ class GrblMockService extends GrblService {
   @override
   void stopJob() {
     _jobTimer?.cancel();
+    _moveTimer?.cancel();
     _jobSteps = [];
     jobProgress = 0.0;
     jobCurrentStep = 0;
@@ -384,6 +427,7 @@ class GrblMockService extends GrblService {
   void dispose() {
     _disposed = true;
     _jobTimer?.cancel();
+    _moveTimer?.cancel();
     super.dispose();
   }
 }

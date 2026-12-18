@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../machines/machine_mode.dart';
 import '../models/svg_document.dart';
 import '../services/grbl_service.dart';
+import '../services/toolpath.dart';
 import 'code_panel.dart';
 import 'jog_panel.dart';
 import 'position_panel.dart';
@@ -12,6 +13,7 @@ class RightPanel extends StatelessWidget {
   final SvgDocument? document;
   final GrblService service;
   final MachineType machineType;
+  final JobExtent? jobExtent;
   final VoidCallback? onToggleConnect;
   final VoidCallback? onStartJob;
   final VoidCallback? onExportGcode;
@@ -23,6 +25,7 @@ class RightPanel extends StatelessWidget {
     required this.document,
     required this.service,
     required this.machineType,
+    this.jobExtent,
     this.onToggleConnect,
     this.onStartJob,
     this.onExportGcode,
@@ -100,7 +103,7 @@ class RightPanel extends StatelessWidget {
                     title: 'Jog',
                     icon: Icons.gamepad_outlined,
                   ),
-                  JogPanel(service: service),
+                  JogPanel(service: service, jobExtent: jobExtent),
                 ],
               ),
             ),
@@ -230,7 +233,11 @@ class _LaserControl extends StatelessWidget {
             children: [
               IconButton(
                 onPressed: canToggle ? () => service.setLaserOn(!on) : null,
-                tooltip: on ? 'Laser off' : 'Laser on',
+                tooltip: service.laserOffPending
+                    ? 'Laser goes off when the motion ends'
+                    : on
+                        ? 'Laser off'
+                        : 'Laser on',
                 iconSize: 18,
                 visualDensity: VisualDensity.compact,
                 color: on ? _onColor : cs.onSurfaceVariant,

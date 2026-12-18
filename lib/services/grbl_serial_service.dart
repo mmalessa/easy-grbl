@@ -16,6 +16,15 @@ class GrblSerialService extends GrblService {
 
   // Job streaming
   bool _jobPaused = false;
+
+  // True while job lines are being sent. The polled status can briefly read
+  // Idle in the middle of a job, so it alone cannot tell.
+  bool _streaming = false;
+
+  String _lastSent = '';
+
+  @override
+  bool get isJobActive => _streaming || super.isJobActive;
   bool _jobCancelled = false;
   bool _pendingUnlock = false;
   Completer<bool>? _ackCompleter;
@@ -93,6 +102,7 @@ class GrblSerialService extends GrblService {
     _reader = null;
     _releasePort();
     connected = false;
+    _streaming = false;
     _jobPaused = false;
     _jobCancelled = false;
     _pendingUnlock = false;
@@ -150,6 +160,7 @@ class GrblSerialService extends GrblService {
   void _sendRaw(String cmd) {
     if (_port == null || !_port!.isOpen) return;
     logTx(cmd);
+    _lastSent = cmd;
     try {
       _port!.write(Uint8List.fromList('$cmd\n'.codeUnits));
     } catch (_) {
@@ -193,6 +204,9 @@ class GrblSerialService extends GrblService {
       if (_pendingUnlock) {
         _pendingUnlock = false;
         _sendRaw('\$X');
+      } else {
+        // The controller restarted on its own: its position is gone.
+        homeSet = false;
       }
     } else if (line == 'ok') {
       if (_settingsCompleter != null && !_settingsCompleter!.isCompleted) {
@@ -201,6 +215,10 @@ class GrblSerialService extends GrblService {
       _ackCompleter?.complete(true);
       _ackCompleter = null;
     } else if (line.startsWith('error:')) {
+      // M5 met a jog the polled status had not shown yet: still on, retry.
+      if (line == 'error:9' && _lastSent == 'M5 S0' && !_streaming) {
+        toolOffRejected();
+      }
       _ackCompleter?.complete(false);
       _ackCompleter = null;
     } else if (line.startsWith('ALARM:')) {
@@ -270,7 +288,15 @@ class GrblSerialService extends GrblService {
   void jog(double dx, double dy, double dz) {
     if (!isIdle) return;
     final cmd = jogCommand(dx, dy, dz);
-    if (cmd != null) _sendRaw(cmd);
+    if (cmd == null) return;
+    prepareToolForJog();
+    _sendRaw(cmd);
+  }
+
+  @override
+  void cancelJog() {
+    _sendByte(0x85);
+    turnToolOffWhenIdle();
   }
 
   @override
@@ -284,6 +310,7 @@ class GrblSerialService extends GrblService {
     if (!isIdle) return;
     _sendRaw('G10 L20 P1 X0 Y0 Z0');
     x = 0; y = 0; z = 0;
+    homeSet = true;
     notifyListeners();
   }
 
@@ -310,6 +337,8 @@ class GrblSerialService extends GrblService {
   void _streamLines(List<String> lines) async {
     if (lines.isEmpty) return;
 
+    _streaming = true;
+    var aborted = false;
     jobProgress = 0;
     jobCurrentStep = 0;
     jobCurrentLabel = '';
@@ -331,9 +360,15 @@ class GrblSerialService extends GrblService {
       _sendRaw(line);
 
       final ok = await _waitAck();
-      if (!ok && !_jobCancelled) break;
+      if (!ok && !_jobCancelled) {
+        aborted = true;
+        break;
+      }
     }
 
+    _streaming = false;
+    // The job's own M5 was never reached: do not leave the tool burning.
+    if (aborted && connected) turnToolOff();
     jobProgress = 0.0;
     jobCurrentLabel = '';
     _jobPaused = false;
@@ -387,7 +422,7 @@ class GrblSerialService extends GrblService {
 
   @override
   void stopJob() {
-    if (!isJobRunning && !_jobPaused) return;
+    if (!isJobActive && status != MachineStatus.homing) return;
     _jobCancelled = true;
     _jobPaused = false;
     _pendingUnlock = true;

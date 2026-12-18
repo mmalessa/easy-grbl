@@ -57,6 +57,7 @@ class _HomeScreenState extends State<HomeScreen> {
   late GrblService _grbl;
   final List<RecentFile> _recentFiles = [];
   ToolpathData? _toolpath;
+  JobExtent? _jobExtent;
   MachineSettings _machineSettings = const MachineSettings();
   String? _lastDirectory;
 
@@ -69,6 +70,14 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
+  /// Recomputes everything derived from the document and machine settings.
+  void _updateToolpath() {
+    final doc = _document;
+    if (doc == null) return;
+    _toolpath = computeToolpath(doc, _machineSettings);
+    _jobExtent = computeJobExtent(doc, _toolpath);
+  }
+
   // ── Connection ───────────────────────────────────────────────────
 
   Future<void> _openMachineSettings() async {
@@ -77,7 +86,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (result != null) {
       setState(() {
         _machineSettings = result;
-        if (_document != null) _toolpath = computeToolpath(_document!, result);
+        _updateToolpath();
       });
       _grbl.machineSettings = result;
       SettingsService.save(result);
@@ -114,7 +123,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final updated = _machineSettings.copyWith(machineType: type);
     setState(() {
       _machineSettings = updated;
-      if (_document != null) _toolpath = computeToolpath(_document!, updated);
+      _updateToolpath();
       if (!type.profile.supportsTemplates) {
         _testSession = const NoTestSession();
       }
@@ -278,7 +287,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _document = doc;
       _filename = filename;
       _selectedNode = null;
-      _toolpath = computeToolpath(doc, _machineSettings);
+      _updateToolpath();
     });
   }
 
@@ -365,7 +374,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void _toggleEnabled(SvgNode node) {
     setState(() {
       node.enabled = !node.enabled;
-      if (_document != null) _toolpath = computeToolpath(_document!, _machineSettings);
+      _updateToolpath();
     });
   }
 
@@ -384,7 +393,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void _onSettingsChanged(SvgNode node, LayerSettings settings) {
     setState(() {
       node.settings = settings;
-      if (_document != null) _toolpath = computeToolpath(_document!, _machineSettings);
+      _updateToolpath();
     });
   }
 
@@ -502,6 +511,10 @@ class _HomeScreenState extends State<HomeScreen> {
                         document: previewDocument,
                         service: _grbl,
                         machineType: _machineSettings.machineType,
+                        // A template test runs its own G-code, not the file's.
+                        jobExtent: _testSession is NoTestSession
+                            ? _jobExtent
+                            : null,
                         onToggleConnect: _openConnectDialog,
                         onStartJob: _testSession is NoTestSession
                             ? null
