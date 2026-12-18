@@ -1,11 +1,15 @@
-# Builds the Linux .deb when a version tag such as 1.0.11 is pushed, and
-# attaches it to the GitHub release of that tag.
+# Builds the Linux .deb for a chosen version tag and attaches it to the GitHub
+# release of that tag. Started by hand only: Actions -> Linux release -> Run
+# workflow.
 name: Linux release
 
 on:
-  push:
-    tags:
-      - '[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version tag to build, e.g. 1.0.11
+        required: true
+        type: string
 
 permissions:
   contents: write # create the release
@@ -15,14 +19,18 @@ jobs:
     # Sets the oldest system the package runs on (its glibc).
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      TAG: ${{ inputs.tag }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ inputs.tag }}
 
       - name: Check that the tag matches pubspec.yaml
         run: |
           version="$(sed -n 's/^version: *\([^+ ]*\).*/\1/p' pubspec.yaml)"
-          if [ "$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match version $version in pubspec.yaml"
+          if [ "$version" != "$TAG" ]; then
+            echo "::error::Tag $TAG does not match version $version in pubspec.yaml"
             exit 1
           fi
 
@@ -52,9 +60,8 @@ jobs:
         run: |
           deb="$(ls dist/*.deb)"
           # A re-run for the same tag replaces the file.
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" "$deb" --clobber
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$deb" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" "$deb" --verify-tag --generate-notes \
-              --notes "The .deb package is for Ubuntu 24.04 and newer."
+            gh release create "$TAG" "$deb" --verify-tag --notes ""
           fi
