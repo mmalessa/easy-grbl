@@ -55,8 +55,8 @@ class GrblSerialService extends GrblService {
         ..parity = SerialPortParity.none
         ..stopBits = 1
         ..setFlowControl(SerialPortFlowControl.none);
+      // The port takes ownership of cfg and frees it in its own dispose().
       _port!.config = cfg;
-      cfg.dispose();
 
       _reader = SerialPortReader(_port!);
       _sub = _reader!.stream.listen(_onData, onError: (_) => disconnect());
@@ -91,9 +91,7 @@ class GrblSerialService extends GrblService {
     _sub = null;
     try { _reader?.close(); } catch (_) {}
     _reader = null;
-    try { _port?.close(); } catch (_) {}
-    try { _port?.dispose(); } catch (_) {}
-    _port = null;
+    _releasePort();
     connected = false;
     _jobPaused = false;
     _jobCancelled = false;
@@ -104,6 +102,19 @@ class GrblSerialService extends GrblService {
     _settingsCompleter?.complete(_settingsBuffer);
     _settingsCompleter = null;
     setMachineStatus(MachineStatus.idle);
+  }
+
+  /// Closes the port now but frees it later. The reader's background isolate
+  /// keeps using the native port until it notices the close, which takes up
+  /// to its 500 ms poll timeout; freeing it earlier crashes the app.
+  void _releasePort() {
+    final port = _port;
+    _port = null;
+    if (port == null) return;
+    try { port.close(); } catch (_) {}
+    Timer(const Duration(seconds: 2), () {
+      try { port.dispose(); } catch (_) {}
+    });
   }
 
   // ── Settings query ───────────────────────────────────────────────
@@ -199,6 +210,7 @@ class GrblSerialService extends GrblService {
 
   static final _settingRe = RegExp(r'^\$(\d+)=(.+)$');
   static final _stRe   = RegExp(r'<(\w+)[|>]');
+  static final _busyRe = RegExp(r'^<(Run|Hold|Jog|Home|Door)\b');
   static final _wposRe = RegExp(r'WPos:([-\d.]+),([-\d.]+),([-\d.]+)');
   static final _mposRe = RegExp(r'MPos:([-\d.]+),([-\d.]+),([-\d.]+)');
   static final _wcoRe  = RegExp(r'WCO:([-\d.]+),([-\d.]+),([-\d.]+)');
@@ -208,6 +220,8 @@ class GrblSerialService extends GrblService {
     //   <Idle|WPos:x,y,z|...>               ($10=1)
     //   <Idle|MPos:x,y,z|...|WCO:ox,oy,oz> ($10=0, WCO only when changed)
     // We always want work-space position (WPos) for the crosshair.
+
+    if (_busyRe.hasMatch(line)) _sinceBusy.reset();
 
     final stM = _stRe.firstMatch(line);
     if (stM != null) status = _parseStatusStr(stM.group(1)!);
@@ -332,11 +346,33 @@ class GrblSerialService extends GrblService {
     setMachineStatus(MachineStatus.idle);
   }
 
-  Future<bool> _waitAck() {
-    _ackCompleter = Completer<bool>();
-    return _ackCompleter!.future
-        .timeout(const Duration(seconds: 10), onTimeout: () => false);
+  /// Waits for GRBL to acknowledge the last line; false on an error or when
+  /// it stays silent for [_ackTimeout]. With a full motion buffer the `ok`
+  /// comes only after some motion finishes, so time does not count while the
+  /// job is paused or GRBL keeps reporting that it is busy.
+  Future<bool> _waitAck() async {
+    final completer = Completer<bool>();
+    _ackCompleter = completer;
+    _sinceBusy
+      ..reset()
+      ..start();
+    final watchdog = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      if (_jobPaused) _sinceBusy.reset();
+      if (_sinceBusy.elapsed < _ackTimeout || completer.isCompleted) return;
+      if (identical(_ackCompleter, completer)) _ackCompleter = null;
+      completer.complete(false);
+    });
+    try {
+      return await completer.future;
+    } finally {
+      watchdog.cancel();
+    }
   }
+
+  static const _ackTimeout = Duration(seconds: 10);
+
+  // Time since GRBL last reported a busy state, or since the wait began.
+  final _sinceBusy = Stopwatch();
 
   @override
   void pauseJob() {
