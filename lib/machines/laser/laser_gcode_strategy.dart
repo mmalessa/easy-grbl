@@ -23,8 +23,17 @@ class LaserGcodeStrategy extends GcodeStrategy {
   @override
   double get fillSpotDiameter => settings.laserSpotSize;
 
+  // M4 makes GRBL scale the power with the actual speed, so the ends of the
+  // scanlines, where the head slows down to turn back, are not burned darker.
   @override
-  bool get bridgesFillGaps => true;
+  GcodeStrategy get forFill =>
+      LaserGcodeStrategy(settings.copyWith(laserMode: LaserMode.variable));
+
+  @override
+  bool get continuousFill => true;
+
+  @override
+  double get fillOverscan => settings.fillOverscan;
 
   @override
   double? plungeDepth(OperationType op, LayerSettings s) => null;

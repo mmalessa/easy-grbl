@@ -16,6 +16,8 @@ class LaserSettingsForm extends ChangeNotifier {
         sMaxCtrl = TextEditingController(text: '${s.sMax}'),
         spotCtrl =
             TextEditingController(text: s.laserSpotSize.toStringAsFixed(2)),
+        overscanCtrl =
+            TextEditingController(text: s.fillOverscan.toStringAsFixed(1)),
         _engravePower = s.engravePower.toDouble(),
         engraveSpeedCtrl = SpeedTextController(s.engraveSpeed / 60.0, unit),
         _cutPower = s.cutPower.toDouble(),
@@ -29,6 +31,7 @@ class LaserSettingsForm extends ChangeNotifier {
 
   final TextEditingController sMaxCtrl;
   final TextEditingController spotCtrl;
+  final TextEditingController overscanCtrl;
   final SpeedTextController engraveSpeedCtrl;
   final SpeedTextController cutSpeedCtrl;
   final SpeedTextController fillSpeedCtrl;
@@ -37,8 +40,10 @@ class LaserSettingsForm extends ChangeNotifier {
   double _cutPower;
   double _fillPower;
 
-  List<TextEditingController> get _controllers =>
-      [sMaxCtrl, spotCtrl, engraveSpeedCtrl, cutSpeedCtrl, fillSpeedCtrl];
+  List<TextEditingController> get _controllers => [
+        sMaxCtrl, spotCtrl, overscanCtrl, engraveSpeedCtrl, cutSpeedCtrl,
+        fillSpeedCtrl,
+      ];
 
   List<SpeedTextController> get _speedCtrls =>
       [engraveSpeedCtrl, cutSpeedCtrl, fillSpeedCtrl];
@@ -92,7 +97,14 @@ class LaserSettingsForm extends ChangeNotifier {
     return v;
   }
 
+  /// Fill overscan in mm (0 = off), or null when invalid.
+  double? get overscan {
+    final v = double.tryParse(overscanCtrl.text.trim().replaceAll(',', '.'));
+    return v == null || v < 0 || v > 50 ? null : v;
+  }
+
   bool get isValid =>
+      overscan != null &&
       parseSpeed(engraveSpeedCtrl) != null &&
       parseSpeed(cutSpeedCtrl) != null &&
       parseSpeed(fillSpeedCtrl) != null;
@@ -115,6 +127,7 @@ class LaserSettingsForm extends ChangeNotifier {
       fillPower: _fillPower.round(),
       fillSpeed: (parseSpeed(fillSpeedCtrl) ?? fallback.fillSpeed)
           .clamp(_kSpeedMin, _kSpeedMax),
+      fillOverscan: overscan ?? fallback.fillOverscan,
     );
   }
 
@@ -152,6 +165,13 @@ class LaserSettingsSection extends StatelessWidget {
         numericSettingRow(
           'Laser spot size', form.spotCtrl,
           cs: cs, width: 64, decimal: true, unit: 'mm',
+        ),
+        const SizedBox(height: 14),
+        numericSettingRow(
+          'Fill overscan', form.overscanCtrl,
+          cs: cs, width: 64, decimal: true, unit: 'mm',
+          hint: 'Run-up with the laser off beyond both ends of every fill line',
+          isValid: form.overscan != null,
         ),
         const SizedBox(height: 20),
         settingsSectionHeader('DEFAULTS', cs),

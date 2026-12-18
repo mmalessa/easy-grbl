@@ -43,10 +43,18 @@ abstract class GcodeStrategy {
   /// outline are kept half of this inside the filled shape.
   double get fillSpotDiameter;
 
-  /// Whether a Fill crosses a short gap between two hatch segments of one
-  /// scanline at feed rate with `S0` instead of switching the tool off and
-  /// rapiding — right for a laser, wrong for a spindle that must keep turning.
-  bool get bridgesFillGaps;
+  /// The strategy to burn a Fill layer with; differs from this one when a
+  /// Fill needs another [spindleOnCode].
+  GcodeStrategy get forFill => this;
+
+  /// Whether a Fill is burned in continuous passes, changing only the power
+  /// (`S`) on the move instead of switching the tool off and on between hatch
+  /// segments — right for a laser, wrong for a spindle that must keep turning.
+  bool get continuousFill;
+
+  /// How far (mm) a [continuousFill] pass runs past both ends of a scanline
+  /// with the beam off, to gain and lose speed outside the burned area.
+  double get fillOverscan => 0;
 
   /// Depth (mm, positive) to plunge to for [op], or null for no Z motion.
   double? plungeDepth(OperationType op, LayerSettings s);

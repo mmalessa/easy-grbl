@@ -29,6 +29,9 @@ class LaserSettings {
   final int fillPower;
   final int fillSpeed;
 
+  /// Run-up (mm) with the beam off at both ends of every Fill scanline.
+  final double fillOverscan;
+
   const LaserSettings({
     this.laserMode = LaserMode.constant,
     this.sMax = 1000,
@@ -39,6 +42,7 @@ class LaserSettings {
     this.cutSpeed = 800,
     this.fillPower = 80,
     this.fillSpeed = 3000,
+    this.fillOverscan = 0.0,
   });
 
   LaserSettings copyWith({
@@ -51,6 +55,7 @@ class LaserSettings {
     int? cutSpeed,
     int? fillPower,
     int? fillSpeed,
+    double? fillOverscan,
   }) =>
       LaserSettings(
         laserMode: laserMode ?? this.laserMode,
@@ -62,6 +67,7 @@ class LaserSettings {
         cutSpeed: cutSpeed ?? this.cutSpeed,
         fillPower: fillPower ?? this.fillPower,
         fillSpeed: fillSpeed ?? this.fillSpeed,
+        fillOverscan: fillOverscan ?? this.fillOverscan,
       );
 
   Map<String, Object> toMap() => {
@@ -74,6 +80,7 @@ class LaserSettings {
         'cutSpeed': cutSpeed,
         'fillPower': fillPower,
         'fillSpeed': fillSpeed,
+        'fillOverscan': fillOverscan,
       };
 
   factory LaserSettings.fromMap(Map<String, Object?> map) => LaserSettings(
@@ -89,5 +96,6 @@ class LaserSettings {
         cutSpeed: map['cutSpeed'] as int? ?? 800,
         fillPower: map['fillPower'] as int? ?? 80,
         fillSpeed: map['fillSpeed'] as int? ?? 3000,
+        fillOverscan: map['fillOverscan'] as double? ?? 0.0,
       );
 }

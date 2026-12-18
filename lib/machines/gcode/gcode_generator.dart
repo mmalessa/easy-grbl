@@ -2,6 +2,7 @@ import 'dart:ui';
 import '../../geometry/affine.dart';
 import '../../geometry/contour_sampler.dart';
 import '../../geometry/fill_batches.dart';
+import '../../geometry/fill_lines.dart';
 import '../../geometry/fill_toolpath.dart';
 import '../../geometry/negative_fill.dart';
 import '../../geometry/path_offset.dart';
@@ -21,10 +22,9 @@ import 'gcode_strategy.dart';
 class GcodeGenerator {
   static const double _step = 0.1; // mm per sample along curves
 
-  /// Longest gap (mm) between two hatch segments on one scanline that a laser
-  /// crosses at feed rate with S0 instead of switching off and rapiding —
-  /// keeps the head at constant speed over short gaps (cleaner edges), while
-  /// longer gaps still go at rapid speed.
+  /// Longest beam-off move (mm) of a continuous Fill made at feed rate, which
+  /// keeps the head at constant speed over short gaps; longer ones are faster
+  /// at rapid speed.
   static const double _maxFillBridgeMm = 5.0;
 
   static String generate(
@@ -112,7 +112,7 @@ class GcodeGenerator {
               spotDiameter: strategy.fillSpotDiameter,
               outline: s.fillOutline)
           : batch!.toolpath(strategy.fillSpotDiameter);
-      _fillToGcode(fill, vb, sPower, feedRateMmMin, strategy, buf);
+      _fillToGcode(fill, vb, sPower, feedRateMmMin, strategy.forFill, buf);
     } else {
       final isCut = op == OperationType.cut;
       final offsetDelta = isCut ? strategy.cutOffsetDelta(s) : 0.0;
@@ -194,8 +194,6 @@ class GcodeGenerator {
   // ── Fill (scanline hatch + optional outline) ───────────────────────────────
 
   /// Emits [fill] (SVG space), flipping Y for the G-code coordinate system.
-  /// A short gap to the next segment of the same scanline is crossed at S0
-  /// (when the strategy allows it), a longer one with the tool off at rapid.
   static void _fillToGcode(
     FillToolpath fill,
     Rect vb,
@@ -205,36 +203,14 @@ class GcodeGenerator {
     StringBuffer buf,
   ) {
     Offset toMachine(Offset p) => Offset(p.dx - vb.left, vb.bottom - p.dy);
-
-    String xy(Offset p) =>
-        'X${formatGcodeNumber(p.dx)} Y${formatGcodeNumber(p.dy)}';
-
-    int? lastF;
-    Offset? burnEnd; // end of the previous segment while the tool is still on
-    for (final line in fill.lines) {
-      final a = toMachine(line.$1);
-      final b = toMachine(line.$2);
-      final fTag = (lastF == feedRate) ? '' : ' F$feedRate';
-
-      final prev = burnEnd;
-      final bridge = prev != null &&
-          strategy.bridgesFillGaps &&
-          ((prev.dy == a.dy && a.dy == b.dy) ||
-              (prev.dx == a.dx && a.dx == b.dx)) &&
-          (a - prev).distance <= _maxFillBridgeMm;
-      if (bridge) {
-        buf.writeln('G1 ${xy(a)} S0');
-        buf.writeln('G1 ${xy(b)} S$sPower$fTag');
-      } else {
-        buf.writeln('M5 S0');
-        buf.writeln('G0 ${xy(a)}');
-        buf.writeln('${strategy.spindleOnCode} S$sPower');
-        buf.writeln('G1 ${xy(b)}$fTag');
-      }
-      lastF = feedRate;
-      burnEnd = b;
+    final lines = [
+      for (final (a, b) in fill.lines) (toMachine(a), toMachine(b)),
+    ];
+    if (strategy.continuousFill) {
+      _continuousHatch(lines, sPower, feedRate, strategy, buf);
+    } else {
+      _separateHatch(lines, sPower, feedRate, strategy, buf);
     }
-    if (burnEnd != null) buf.writeln('M5 S0');
 
     if (fill.outline.isEmpty) return;
     buf.writeln('; outline pass');
@@ -242,4 +218,82 @@ class GcodeGenerator {
         [for (final c in fill.outline) c.map(toMachine).toList()],
         sPower, feedRate, strategy, buf);
   }
+
+  /// Tool off, rapid, tool on, cut — for every hatch segment on its own.
+  static void _separateHatch(
+    List<(Offset, Offset)> lines,
+    int sPower,
+    int feedRate,
+    GcodeStrategy strategy,
+    StringBuffer buf,
+  ) {
+    var fTag = ' F$feedRate';
+    for (final (a, b) in lines) {
+      buf.writeln('M5 S0');
+      buf.writeln('G0 ${_xy(a)}');
+      buf.writeln('${strategy.spindleOnCode} S$sPower');
+      buf.writeln('G1 ${_xy(b)}$fTag');
+      fTag = '';
+    }
+    if (lines.isNotEmpty) buf.writeln('M5 S0');
+  }
+
+  /// Burns all scanlines with the laser enabled once. M3/M4/M5 make GRBL wait
+  /// for a standstill, but in laser mode (\$32=1) a new `S` on a moving G0/G1
+  /// line does not, so the beam is switched by power alone.
+  static void _continuousHatch(
+    List<(Offset, Offset)> lines,
+    int sPower,
+    int feedRate,
+    GcodeStrategy strategy,
+    StringBuffer buf,
+  ) {
+    if (lines.isEmpty) return;
+    Offset? pos;
+    var fTag = ' F$feedRate';
+
+    void feed(Offset to, int s) {
+      buf.writeln('G1 ${_xy(to)} S$s$fTag');
+      fTag = '';
+      pos = to;
+    }
+
+    // S0 on the rapids too: without laser mode G0 would not blank the beam.
+    void beamOffTo(Offset to) {
+      final from = pos!;
+      if (_xy(from) == _xy(to)) return;
+      if ((to - from).distance <= _maxFillBridgeMm) {
+        feed(to, 0);
+      } else {
+        buf.writeln('G0 ${_xy(to)} S0');
+        pos = to;
+      }
+    }
+
+    buf.writeln('M5 S0');
+    for (final row in groupFillRows(lines)) {
+      final (start, end) = fillRowEnds(row, strategy.fillOverscan);
+      if (pos == null) {
+        buf.writeln('G0 ${_xy(start)}');
+        buf.writeln('${strategy.spindleOnCode} S0');
+        pos = start;
+      } else {
+        beamOffTo(start);
+      }
+      for (final (a, b) in row) {
+        // The run-up is always at feed rate, however long.
+        if (a == row.first.$1 && _xy(a) != _xy(start)) {
+          feed(a, 0);
+        } else {
+          beamOffTo(a);
+        }
+        feed(b, sPower);
+      }
+      if (_xy(end) != _xy(pos!)) feed(end, 0);
+    }
+    buf.writeln('M5 S0');
+  }
+
+  static String _xy(Offset p) =>
+      'X${formatGcodeNumber(p.dx)} Y${formatGcodeNumber(p.dy)}';
 }

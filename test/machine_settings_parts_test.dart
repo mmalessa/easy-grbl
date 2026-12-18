@@ -11,6 +11,7 @@ void main() {
     expect(const LaserSettings().toMap().keys.toSet(), {
       'laserMode', 'sMax', 'laserSpotSize', 'engravePower', 'engraveSpeed',
       'cutPower', 'cutSpeed', 'fillPower', 'fillSpeed',
+      'fillOverscan',
     });
     expect(const MillSettings().toMap().keys.toSet(), {
       'maxSpindleSpeed', 'maxFeedRate', 'toolDiameter', 'bladeAngle',

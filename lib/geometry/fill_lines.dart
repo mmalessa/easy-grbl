@@ -124,6 +124,42 @@ List<(Offset, Offset)> computeFillLinesForRegions(
   return result;
 }
 
+/// Splits the result of [computeFillLinesForRegions] into scanlines: each row
+/// holds the segments burned in one pass, all running the same way.
+List<List<(Offset, Offset)>> groupFillRows(List<(Offset, Offset)> lines) {
+  final rows = <List<(Offset, Offset)>>[];
+  for (final line in lines) {
+    if (rows.isNotEmpty && _sameRow(rows.last.last, line)) {
+      rows.last.add(line);
+    } else {
+      rows.add([line]);
+    }
+  }
+  return rows;
+}
+
+// [b] carries on from [a] along the same straight line, in its direction.
+bool _sameRow((Offset, Offset) a, (Offset, Offset) b) {
+  final along = a.$2 - a.$1, gap = b.$1 - a.$2;
+  if (a.$1.dy == a.$2.dy && b.$1.dy == b.$2.dy && a.$2.dy == b.$1.dy) {
+    return along.dx * gap.dx >= 0;
+  }
+  if (a.$1.dx == a.$2.dx && b.$1.dx == b.$2.dx && a.$2.dx == b.$1.dx) {
+    return along.dy * gap.dy >= 0;
+  }
+  return false;
+}
+
+/// Where the head starts and ends a pass over [row]: [overscan] mm before its
+/// first and after its last segment.
+(Offset, Offset) fillRowEnds(List<(Offset, Offset)> row, double overscan) {
+  final (a, b) = (row.first.$1, row.last.$2);
+  final length = (b - a).distance;
+  if (overscan <= 0 || length == 0) return (a, b);
+  final lead = (b - a) * (overscan / length);
+  return (a - lead, b + lead);
+}
+
 class _ScanRegion {
   final List<List<Offset>> contours;
   final double top, bottom, inset;

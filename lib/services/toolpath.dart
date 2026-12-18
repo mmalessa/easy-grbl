@@ -6,6 +6,7 @@ import '../machines/machine_settings.dart';
 import '../geometry/affine.dart';
 import '../geometry/contour_sampler.dart';
 import '../geometry/fill_batches.dart';
+import '../geometry/fill_lines.dart';
 import '../geometry/fill_toolpath.dart';
 import '../geometry/negative_fill.dart';
 import '../geometry/path_offset.dart';
@@ -46,15 +47,20 @@ class ToolpathData {
   /// Laser-on feed moves, keyed by operation colour.
   final Map<Color, Path> feeds;
 
-  const ToolpathData({required this.rapidPath, required this.feeds});
+  /// Beam-off run-ups at the ends of Fill scanlines; null when there are none.
+  final Path? overscan;
+
+  const ToolpathData(
+      {required this.rapidPath, required this.feeds, this.overscan});
 
   bool get isEmpty => feeds.isEmpty;
 
-  /// Bounding box of everything the tool will burn or cut (rapid moves
-  /// excluded) for a document with [viewBox]; null when there is nothing.
+  /// Bounding box of everything the tool will burn or cut, with the Fill
+  /// run-ups the head needs room for (other rapid moves excluded), for a
+  /// document with [viewBox]; null when there is nothing.
   JobExtent? extentIn(Rect viewBox) {
     if (isEmpty) return null;
-    final b = feeds.values
+    final b = [...feeds.values, ?overscan]
         .map((p) => p.getBounds())
         .reduce((a, b) => a.expandToInclude(b));
     return (
@@ -74,6 +80,8 @@ ToolpathData? computeToolpath(SvgDocument doc,
   final rapidPath = Path();
   final feedMap = <Color, Path>{};
   bool hasAny = false;
+  final overscan = Path();
+  var hasOverscan = false;
 
   // Machine origin (0,0) maps to this SVG position
   final origin = Offset(vb.left, vb.bottom);
@@ -93,18 +101,28 @@ ToolpathData? computeToolpath(SvgDocument doc,
   }
 
   final strategy = GcodeStrategy.of(machineSettings);
+
+  void addFill(FillToolpath fill) {
+    _addFill(fill, addContour);
+    if (!strategy.continuousFill || strategy.fillOverscan <= 0) return;
+    for (final row in groupFillRows(fill.lines)) {
+      final (start, end) = fillRowEnds(row, strategy.fillOverscan);
+      overscan.addPolygon([start, row.first.$1], false);
+      overscan.addPolygon([row.last.$2, end], false);
+      hasOverscan = true;
+    }
+  }
+
   final fillBatches = collectFillBatches(doc.roots);
   walkSvgNodes(doc.roots, (node, transform, effectiveOp, effectiveSettings) {
     if (isNegativeFillGroup(node)) {
       final s = node.settings;
-      _addFill(
-          computeNegativeFillToolpath(
-              vb, negativeFillObstacles(node, transform),
-              direction: s.fillDirection,
-              linesPerMm: s.linesPerMm,
-              spotDiameter: strategy.fillSpotDiameter,
-              outline: s.fillOutline),
-          addContour);
+      addFill(computeNegativeFillToolpath(
+          vb, negativeFillObstacles(node, transform),
+          direction: s.fillDirection,
+          linesPerMm: s.linesPerMm,
+          spotDiameter: strategy.fillSpotDiameter,
+          outline: s.fillOutline));
       return;
     }
     if (!isActiveOp(node.pathData, effectiveOp) ||
@@ -115,7 +133,7 @@ ToolpathData? computeToolpath(SvgDocument doc,
     if (op == OperationType.fill) {
       final batch = fillBatches[node];
       if (batch != null) {
-        _addFill(batch.toolpath(strategy.fillSpotDiameter), addContour);
+        addFill(batch.toolpath(strategy.fillSpotDiameter));
       }
     } else {
       final offsetDelta = op == OperationType.cut
@@ -133,7 +151,10 @@ ToolpathData? computeToolpath(SvgDocument doc,
   rapidPath.moveTo(lastPos.dx, lastPos.dy);
   rapidPath.lineTo(origin.dx, origin.dy);
 
-  return ToolpathData(rapidPath: rapidPath, feeds: feedMap);
+  return ToolpathData(
+      rapidPath: rapidPath,
+      feeds: feedMap,
+      overscan: hasOverscan ? overscan : null);
 }
 
 // Sample spacing in mm — coarser than G-code generation for rendering speed.
