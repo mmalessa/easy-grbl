@@ -402,6 +402,7 @@ class _HomeScreenState extends State<HomeScreen> {
       return KeyEventResult.ignored;
     }
     final step = _grbl.stepMm;
+    final stepZ = _grbl.stepMmZ;
     switch (event.logicalKey) {
       case LogicalKeyboardKey.arrowLeft:
         _grbl.jog(-step, 0, 0);
@@ -416,10 +417,10 @@ class _HomeScreenState extends State<HomeScreen> {
         _grbl.jog(0, -step, 0);
         return KeyEventResult.handled;
       case LogicalKeyboardKey.pageUp:
-        _grbl.jog(0, 0, step);
+        _grbl.jog(0, 0, stepZ);
         return KeyEventResult.handled;
       case LogicalKeyboardKey.pageDown:
-        _grbl.jog(0, 0, -step);
+        _grbl.jog(0, 0, -stepZ);
         return KeyEventResult.handled;
       default:
         return KeyEventResult.ignored;

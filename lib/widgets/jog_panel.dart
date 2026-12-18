@@ -1,7 +1,11 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import '../services/grbl_service.dart';
+import 'icon_stepper_button.dart';
 
-const _kSteps = [0.1, 1.0, 10.0];
+// Jog distances in mm, ascending.
+const _kStepsXy = [0.01, 0.1, 1.0, 10.0, 20.0, 50.0];
+const _kStepsZ = [0.01, 0.1, 1.0, 10.0];
 
 class JogPanel extends StatelessWidget {
   final GrblService service;
@@ -21,37 +25,71 @@ class JogPanel extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // XY D-Pad + Z buttons
+              // XY and Z pads, each centred above its step selector
               Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  _JogPad(service: service, enabled: enabled, step: step),
-                  const SizedBox(width: 55),
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _JogIconButton(
-                        icon: Icons.keyboard_arrow_up,
-                        enabled: enabled,
-                        onTap: () => service.jog(0, 0, stepZ),
-                      ),
-                      const SizedBox(height: 4),
-                      _JogIconButton(
-                        icon: Icons.keyboard_arrow_down,
-                        enabled: enabled,
-                        onTap: () => service.jog(0, 0, -stepZ),
-                      ),
-                    ],
+                  Expanded(
+                    child: Center(
+                      child: _JogGrid(cells: [
+                        null,
+                        _JogIconButton(
+                          icon: Icons.keyboard_arrow_up,
+                          enabled: enabled,
+                          onTap: () => service.jog(0, step, 0),
+                        ),
+                        null,
+                        _JogIconButton(
+                          icon: Icons.keyboard_arrow_left,
+                          enabled: enabled,
+                          onTap: () => service.jog(-step, 0, 0),
+                        ),
+                        const _JogGridLabel('XY'),
+                        _JogIconButton(
+                          icon: Icons.keyboard_arrow_right,
+                          enabled: enabled,
+                          onTap: () => service.jog(step, 0, 0),
+                        ),
+                        null,
+                        _JogIconButton(
+                          icon: Icons.keyboard_arrow_down,
+                          enabled: enabled,
+                          onTap: () => service.jog(0, -step, 0),
+                        ),
+                        null,
+                      ]),
+                    ),
                   ),
-                  const SizedBox(width: 42),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Center(
+                      child: _JogGrid(cells: [
+                        null,
+                        _JogIconButton(
+                          icon: Icons.keyboard_arrow_up,
+                          enabled: enabled,
+                          onTap: () => service.jog(0, 0, stepZ),
+                        ),
+                        null,
+                        null,
+                        const _JogGridLabel('Z'),
+                        null,
+                        null,
+                        _JogIconButton(
+                          icon: Icons.keyboard_arrow_down,
+                          enabled: enabled,
+                          onTap: () => service.jog(0, 0, -stepZ),
+                        ),
+                        null,
+                      ]),
+                    ),
+                  ),
                 ],
               ),
               const SizedBox(height: 16),
 
               // ── Step selectors (no labels) ─────────────────────
               _StepRow(step: step, stepZ: stepZ, service: service),
-              const SizedBox(height: 10),
+              const Divider(height: 25, thickness: 1),
 
               // ── Commands ──────────────────────────────────────
               Row(
@@ -59,7 +97,7 @@ class JogPanel extends StatelessWidget {
                   Expanded(
                     child: _JogCommandButton(
                       label: 'Go Home',
-                      icon: Icons.home_outlined,
+                      icon: Icons.home,
                       enabled: enabled,
                       onTap: service.homeAll,
                     ),
@@ -68,7 +106,7 @@ class JogPanel extends StatelessWidget {
                   Expanded(
                     child: _JogCommandButton(
                       label: 'Set Home',
-                      icon: Icons.gps_fixed,
+                      icon: Icons.save,
                       enabled: enabled,
                       onTap: service.setOrigin,
                     ),
@@ -85,77 +123,63 @@ class JogPanel extends StatelessWidget {
 
 // ---------------------------------------------------------------------------
 
-class _JogPad extends StatelessWidget {
-  final GrblService service;
-  final bool enabled;
-  final double step;
-  const _JogPad({required this.service, required this.enabled, required this.step});
+/// 3×3 grid of jog buttons, shared by the XY and Z pads. [cells] are listed
+/// row by row; null leaves a cell empty.
+class _JogGrid extends StatelessWidget {
+  final List<Widget?> cells;
+  const _JogGrid({required this.cells}) : assert(cells.length == 9);
 
   @override
   Widget build(BuildContext context) {
     return Column(
       mainAxisSize: MainAxisSize.min,
+      spacing: 3,
       children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const SizedBox(width: 44),
-            _JogIconButton(
-              icon: Icons.keyboard_arrow_up,
-              enabled: enabled,
-              onTap: () => service.jog(0, step, 0),
-            ),
-            const SizedBox(width: 44),
-          ],
-        ),
-        const SizedBox(height: 3),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            _JogIconButton(
-              icon: Icons.keyboard_arrow_left,
-              enabled: enabled,
-              onTap: () => service.jog(-step, 0, 0),
-            ),
-            const SizedBox(width: 4),
-            _JogIconButton(
-              icon: Icons.home,
-              enabled: enabled,
-              onTap: service.homeAll,
-            ),
-            const SizedBox(width: 4),
-            _JogIconButton(
-              icon: Icons.keyboard_arrow_right,
-              enabled: enabled,
-              onTap: () => service.jog(step, 0, 0),
-            ),
-          ],
-        ),
-        const SizedBox(height: 3),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const SizedBox(width: 44),
-            _JogIconButton(
-              icon: Icons.keyboard_arrow_down,
-              enabled: enabled,
-              onTap: () => service.jog(0, -step, 0),
-            ),
-            const SizedBox(width: 44),
-          ],
-        ),
+        for (var row = 0; row < 3; row++)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 4,
+            children: [
+              for (var col = 0; col < 3; col++)
+                SizedBox(
+                  width: _JogIconButton.width,
+                  height: _JogIconButton.height,
+                  child: cells[row * 3 + col],
+                ),
+            ],
+          ),
       ],
     );
   }
 }
 
+/// Axis name shown in the centre cell of a [_JogGrid].
+class _JogGridLabel extends StatelessWidget {
+  final String text;
+  const _JogGridLabel(this.text);
+
+  @override
+  Widget build(BuildContext context) => Center(
+        child: Text(
+          text,
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w700,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+      );
+}
+
 // ---------------------------------------------------------------------------
 
-/// Small square icon button used in the jog D-pad, Z buttons, and Home
-/// button. Distinct in shape from [IconStepperButton] (fixed 40×36,
+/// Small square icon button used in the XY and Z jog pads. Distinct in shape from [IconStepperButton] (fixed 40×36,
 /// neutral surface background, no active-color tint) so kept as its own
 /// widget rather than forced into that family — see refactor-todo.md P6.
 class _JogIconButton extends StatelessWidget {
+  static const width = 40.0;
+  static const height = 36.0;
+
   final IconData icon;
   final bool enabled;
   final VoidCallback onTap;
@@ -176,8 +200,8 @@ class _JogIconButton extends StatelessWidget {
         onTap: enabled ? onTap : null,
         borderRadius: BorderRadius.circular(5),
         child: SizedBox(
-          width: 40,
-          height: 36,
+          width: width,
+          height: height,
           child: Center(
             child: Icon(icon,
                 size: 20,
@@ -205,67 +229,100 @@ class _StepRow extends StatelessWidget {
     return Row(
       children: [
         Expanded(
-          child: _StepChip(value: step, onSelect: service.setStep),
+          child: _StepSelector(
+              steps: _kStepsXy, value: step, onSelect: service.setStep),
         ),
         const SizedBox(width: 6),
         Expanded(
-          child: _StepChip(value: stepZ, onSelect: service.setStepZ),
+          child: _StepSelector(
+              steps: _kStepsZ, value: stepZ, onSelect: service.setStepZ),
         ),
       ],
     );
   }
 }
 
-class _StepChip extends StatelessWidget {
+/// Jog distance picker: −/+ or the mouse wheel move through [steps], a click
+/// on the value opens the whole list.
+class _StepSelector extends StatelessWidget {
+  final List<double> steps;
   final double value;
   final void Function(double) onSelect;
 
-  const _StepChip({
+  const _StepSelector({
+    required this.steps,
     required this.value,
     required this.onSelect,
   });
 
+  double? get _smaller => steps.where((s) => s < value).lastOrNull;
+  double? get _larger => steps.where((s) => s > value).firstOrNull;
+
+  void _onPointerSignal(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent || event.scrollDelta.dy == 0) return;
+    // Registering claims the wheel, so the right panel does not scroll too.
+    GestureBinding.instance.pointerSignalResolver.register(event, (_) {
+      final next = event.scrollDelta.dy < 0 ? _larger : _smaller;
+      if (next != null) onSelect(next);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerLowest,
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Row(
-        children: [
-          ...(_kSteps.map((s) => Padding(
-                padding: const EdgeInsets.only(right: 2),
-                child: GestureDetector(
-                  onTap: () => onSelect(s),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 120),
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 5, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: value == s
-                          ? cs.primary
-                          : cs.surfaceContainerLow,
-                      borderRadius: BorderRadius.circular(4),
+    final smaller = _smaller;
+    final larger = _larger;
+    return Listener(
+      onPointerSignal: _onPointerSignal,
+      child: Container(
+        decoration: BoxDecoration(
+          color: cs.surfaceContainerLowest,
+          borderRadius: BorderRadius.circular(5),
+        ),
+        child: Row(
+          children: [
+            IconStepperButton(
+              icon: Icons.remove,
+              color: cs.primary,
+              onTap: smaller == null ? null : () => onSelect(smaller),
+            ),
+            Expanded(
+              child: PopupMenuButton<double>(
+                tooltip: 'Jog step',
+                initialValue: value,
+                onSelected: onSelect,
+                constraints: const BoxConstraints(minWidth: 84),
+                itemBuilder: (_) => [
+                  for (final s in steps)
+                    PopupMenuItem(
+                      value: s,
+                      height: 30,
+                      child: Text('${_fmt(s)} mm',
+                          style: const TextStyle(fontSize: 12)),
                     ),
+                ],
+                child: SizedBox(
+                  height: 26,
+                  child: Center(
                     child: Text(
-                      _fmt(s),
+                      '${_fmt(value)} mm',
                       style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w600,
-                        color: value == s
-                            ? cs.onPrimary
-                            : cs.onSurfaceVariant,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: cs.onSurface,
                       ),
                     ),
                   ),
                 ),
-              ))),
-          Text('mm',
-              style: TextStyle(fontSize: 10, color: cs.onSurfaceVariant)),
-        ],
+              ),
+            ),
+            IconStepperButton(
+              icon: Icons.add,
+              color: cs.primary,
+              onTap: larger == null ? null : () => onSelect(larger),
+            ),
+          ],
+        ),
       ),
     );
   }
