@@ -43,42 +43,8 @@ jobs:
       - name: Fetch locked dependencies
         run: flutter pub get --enforce-lockfile
 
-      - name: Build the app
-        run: flutter build linux --release
-
-      # Installs to /opt/easy_grbl, with a symlink on PATH and a launcher entry.
-      - name: Package the .deb
-        run: |
-          bundle="$PWD/build/linux/x64/release/bundle"
-          root="$PWD/dist/deb-staging"
-          mkdir -p "$root/DEBIAN" "$root/opt/easy_grbl" \
-            "$root/usr/local/bin" "$root/usr/share/applications"
-          cp -r "$bundle/." easygrbl.svg "$root/opt/easy_grbl/"
-          ln -s /opt/easy_grbl/easy_grbl "$root/usr/local/bin/easy_grbl"
-          sed 's|@APP_NAME@|easy_grbl|g' packaging/linux/easy_grbl.desktop.in \
-            > "$root/usr/share/applications/easy_grbl.desktop"
-
-          # dpkg-shlibdeps only runs next to a debian/control file.
-          work="$(mktemp -d)"
-          mkdir "$work/debian"
-          printf 'Source: easy-grbl\n\nPackage: easy-grbl\nArchitecture: amd64\n' \
-            > "$work/debian/control"
-          depends="$(cd "$work" && dpkg-shlibdeps -O --ignore-missing-info \
-            "$bundle/easy_grbl" "$bundle"/lib/*.so | sed -n 's/^shlibs:Depends=//p')"
-          if [ -z "$depends" ]; then
-            echo "::error::No runtime dependencies found"
-            exit 1
-          fi
-          # Loaded by Flutter at run time, so dpkg-shlibdeps cannot see them.
-          depends="$depends, libegl1, libgles2"
-
-          sed -e "s|@VERSION@|$GITHUB_REF_NAME|" -e "s|@DEPENDS@|$depends|" \
-            packaging/linux/control.in > "$root/DEBIAN/control"
-          # The package depends on the libraries of the system it is built on,
-          # so its file name says which one, e.g. ubuntu24.04.
-          distro="$(. /etc/os-release && echo "$ID$VERSION_ID")"
-          fakeroot dpkg-deb --build --root-owner-group "$root" \
-            "dist/easy-grbl_${GITHUB_REF_NAME}_${distro}_amd64.deb"
+      - name: Build the .deb
+        run: scripts/build_dist_linux.sh
 
       - name: Publish the release
         env:
