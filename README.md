@@ -27,12 +27,11 @@ Desktop application for controlling CNC and laser machines via the GRBL firmware
 ### Linux
 
 - Flutter SDK 3.x
-- `libserialport` (`sudo apt install libserialport-dev`)
-- The Linux desktop build also needs a C++ toolchain and a couple of dev
+- The Linux desktop build also needs a C++ toolchain and the GTK 3 dev
   headers Flutter's Linux embedder links against:
 
   ```bash
-  sudo apt install clang ninja-build cmake pkg-config libgtk-3-dev libsecret-1-dev
+  sudo apt install clang ninja-build cmake pkg-config libgtk-3-dev
   ```
 
   `make dist-linux` additionally needs `fakeroot` and `dpkg-dev` (for
@@ -72,8 +71,11 @@ make dist-windows
 stays correct across distro versions. Install with:
 
 ```bash
-sudo apt install ./dist/easy-grbl_<version>_amd64.deb
+sudo apt install ./dist/easy-grbl_<version>_<distro>_amd64.deb
 ```
+
+`<distro>` is the system the package was built on (e.g. `ubuntu24.04`); it
+runs on that release and newer ones.
 
 `dist-windows` packages an MSIX installer via the `msix` pub package
 (config in `pubspec.yaml` under `msix_config:`). It must run on an actual

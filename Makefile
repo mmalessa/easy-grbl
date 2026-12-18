@@ -23,7 +23,13 @@ WIN_RELEASE_DIR    := $(BUILD_DIR)/windows/x64/runner/Release
 DEB_NAME     := easy-grbl
 DIST_DIR     := dist
 DEB_STAGING  := $(DIST_DIR)/deb-staging
-DEB_FILE     := $(DIST_DIR)/$(DEB_NAME)_$(VERSION)_$(ARCH).deb
+DEB_WORK     := $(DIST_DIR)/deb-work
+# The package depends on the libraries of the system it is built on, so its
+# file name says which one, e.g. ubuntu24.04.
+ifneq ($(OS),Windows_NT)
+    DISTRO   := $(shell . /etc/os-release && echo "$$ID$$VERSION_ID")
+endif
+DEB_FILE     := $(DIST_DIR)/$(DEB_NAME)_$(VERSION)_$(DISTRO)_$(ARCH).deb
 
 .PHONY: all help \
         linux linux-debug linux-release \
@@ -70,21 +76,20 @@ upgrade:
 linux: linux-release
 
 # Verifies the system packages the README's "Linux" requirements section
-# documents (clang/ninja/cmake/pkg-config binaries, plus the GTK 3,
-# libsecret and libserialport dev headers pkg-config needs to find). Checked
-# up front so a missing package fails fast with the apt install line,
-# instead of deep inside flutter/cmake's own configure step.
+# documents (clang/ninja/cmake/pkg-config binaries, plus the GTK 3
+# dev headers pkg-config needs to find). Checked up front so a missing
+# package fails fast with the apt install line, instead of deep inside flutter/cmake's own configure step.
 check-build-deps-linux:
 	@missing=""; \
 	for bin in clang clang++ ninja cmake pkg-config; do \
 	  command -v $$bin >/dev/null 2>&1 || missing="$$missing $$bin"; \
 	done; \
-	for lib in gtk+-3.0 libsecret-1 libserialport; do \
+	for lib in gtk+-3.0; do \
 	  pkg-config --exists $$lib 2>/dev/null || missing="$$missing lib:$$lib"; \
 	done; \
 	if [ -n "$$missing" ]; then \
 	  echo "error: missing Linux build tools/libraries:$$missing" >&2; \
-	  echo "Install with: sudo apt install clang ninja-build cmake pkg-config libgtk-3-dev libsecret-1-dev libserialport-dev" >&2; \
+	  echo "Install with: sudo apt install clang ninja-build cmake pkg-config libgtk-3-dev" >&2; \
 	  exit 1; \
 	fi
 
@@ -123,21 +128,30 @@ check-dist-deps-linux:
 # symlink on PATH and a desktop launcher entry. Runtime library dependencies
 # are computed with dpkg-shlibdeps against the actual built binaries, so
 # they match whatever distro/version this runs on rather than being
-# hardcoded.
+# hardcoded. It only runs next to a debian/control file, hence DEB_WORK.
+# libegl1 and libgles2 are loaded by Flutter at run time, so dpkg-shlibdeps
+# cannot see them.
 dist-linux: check-dist-deps-linux linux-release
 	mkdir -p $(DIST_DIR)
-	rm -rf $(DEB_STAGING)
+	rm -rf $(DEB_STAGING) $(DEB_WORK)
 	mkdir -p $(DEB_STAGING)/DEBIAN $(DEB_STAGING)/opt/$(APP_NAME) \
-	         $(DEB_STAGING)/usr/local/bin $(DEB_STAGING)/usr/share/applications
+	         $(DEB_STAGING)/usr/local/bin $(DEB_STAGING)/usr/share/applications \
+	         $(DEB_WORK)/debian
 	cp -r $(LINUX_RELEASE_DIR)/. $(DEB_STAGING)/opt/$(APP_NAME)/
 	cp easygrbl.svg $(DEB_STAGING)/opt/$(APP_NAME)/
 	ln -sf /opt/$(APP_NAME)/$(APP_NAME) $(DEB_STAGING)/usr/local/bin/$(APP_NAME)
 	sed 's|@APP_NAME@|$(APP_NAME)|g' packaging/linux/easy_grbl.desktop.in \
 	    > $(DEB_STAGING)/usr/share/applications/$(APP_NAME).desktop
-	deps="$$(cd packaging/linux && dpkg-shlibdeps -O --ignore-missing-info \
-	          $(CURDIR)/$(LINUX_RELEASE_DIR)/$(APP_NAME) $(CURDIR)/$(LINUX_RELEASE_DIR)/lib/*.so 2>/dev/null \
+	printf 'Source: $(DEB_NAME)\n\nPackage: $(DEB_NAME)\nArchitecture: $(ARCH)\n' \
+	    > $(DEB_WORK)/debian/control
+	deps="$$(cd $(DEB_WORK) && dpkg-shlibdeps -O --ignore-missing-info \
+	          $(CURDIR)/$(LINUX_RELEASE_DIR)/$(APP_NAME) $(CURDIR)/$(LINUX_RELEASE_DIR)/lib/*.so \
 	          | sed -n 's/^shlibs:Depends=//p')"; \
-	sed -e "s|@VERSION@|$(VERSION)|" -e "s|@DEPENDS@|$$deps|" \
+	if [ -z "$$deps" ]; then \
+	  echo "error: dpkg-shlibdeps found no runtime dependencies" >&2; \
+	  exit 1; \
+	fi; \
+	sed -e "s|@VERSION@|$(VERSION)|" -e "s|@DEPENDS@|$$deps, libegl1, libgles2|" \
 	    packaging/linux/control.in > $(DEB_STAGING)/DEBIAN/control
 	fakeroot dpkg-deb --build --root-owner-group $(DEB_STAGING) $(DEB_FILE)
 	@echo
