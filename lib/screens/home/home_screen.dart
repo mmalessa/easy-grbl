@@ -46,10 +46,25 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _loadSettings() async {
     final s = await SettingsService.load();
+    final pointer = await SettingsService.loadLaserPointer();
     if (!mounted) return;
     setState(() => _machineSettings = s);
-    _grbl.machineSettings = s;
+    _laserPointer = pointer;
+    _configure(_grbl);
   }
+
+  /// Hands the current settings to a connection; each one is a new service.
+  void _configure(GrblService grbl) {
+    grbl.machineSettings = _machineSettings;
+    grbl.restoreLaserPointer(
+        powerPct: _laserPointer.powerPct, blink: _laserPointer.blink);
+    grbl.onLaserPointerChanged = () {
+      _laserPointer = (powerPct: grbl.laserPowerPct, blink: grbl.laserBlink);
+      SettingsService.saveLaserPointer(_laserPointer);
+    };
+  }
+
+  LaserPointerSettings _laserPointer = (powerPct: 1.0, blink: false);
 
   SvgDocument? _document;
   String _filename = '';
@@ -220,7 +235,7 @@ class _HomeScreenState extends State<HomeScreen> {
       }
       final old = _grbl;
       final mock = GrblMockService()..connect();
-      mock.machineSettings = _machineSettings;
+      _configure(mock);
       setState(() => _grbl = mock);
       WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
       _checkDeviceMode(mock);
@@ -230,7 +245,7 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!mounted) return;
       if (ok) {
         final old = _grbl;
-        serial.machineSettings = _machineSettings;
+        _configure(serial);
         setState(() => _grbl = serial);
         WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
         _checkDeviceMode(serial);

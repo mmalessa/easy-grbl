@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -40,6 +41,10 @@ abstract class GrblService extends ChangeNotifier {
     if (v == MachineStatus.run ||
         v == MachineStatus.homing ||
         v == MachineStatus.alarm) {
+      // Homing and alarms refuse M5; a job or a move home accepts it, and a
+      // flash must not outlive its 10 ms there.
+      if (v == MachineStatus.run) _endFlash();
+      _stopBlinking();
       _laserOn = false;
       _toolOffWhenIdle = false;
       _toolKnownOff = false;
@@ -57,6 +62,7 @@ abstract class GrblService extends ChangeNotifier {
     _machine.connected = v;
     _toolKnownOff = false;
     if (!v) {
+      _stopBlinking();
       _laserOn = false;
       _toolOffWhenIdle = false;
       _homeSet = false;
@@ -93,28 +99,124 @@ abstract class GrblService extends ChangeNotifier {
   bool get laserOn => _laserOn;
   double get laserPowerPct => _laserPowerTenths / 10;
 
+  /// Blink mode: instead of a steady beam the laser gives a short flash at
+  /// the lowest power once per period, so the dot leaves no mark on
+  /// sensitive surfaces.
+  static const double blinkPowerPct = 0.1;
+  static const Duration blinkFlash = Duration(milliseconds: 10);
+  static const Duration blinkPeriod = Duration(seconds: 1);
+
+  bool _laserBlink = false;
+  bool get laserBlink => _laserBlink;
+
+  /// Called when the user has changed [laserPowerPct] or [laserBlink], so
+  /// they can be saved.
+  VoidCallback? onLaserPointerChanged;
+
+  /// Applies saved values; the laser stays off.
+  void restoreLaserPointer({required double powerPct, required bool blink}) {
+    if (_laserOn) return;
+    _laserPowerTenths = _toPowerTenths(powerPct);
+    _laserBlink = blink;
+    notifyListeners();
+  }
+
+  static int _toPowerTenths(double pct) =>
+      (pct * 10).round().clamp(0, (laserPowerMaxPct * 10).round());
+
+  Timer? _blinkTimer;
+
+  // Runs while a flash is lit; it switches the beam off. Timed here because
+  // stock GRBL rounds `G4` dwells up to 50 ms.
+  Timer? _flashTimer;
+
+  /// Selects blinking or a steady beam. A lit laser goes off first, so that
+  /// leaving blink mode never turns into a steady beam by itself.
+  void setLaserBlink(bool blink) {
+    if (blink == _laserBlink || (_laserOn && !isIdle)) return;
+    setLaserOn(false);
+    _laserBlink = blink;
+    notifyListeners();
+    onLaserPointerChanged?.call();
+  }
+
+  void _startBlinking() {
+    _blinkTimer?.cancel();
+    _blinkTimer = Timer.periodic(blinkPeriod, (_) => _flash());
+  }
+
+  /// Stops the timers only; send M5 separately if a flash may be lit.
+  void _stopBlinking() {
+    _blinkTimer?.cancel();
+    _blinkTimer = null;
+    _flashTimer?.cancel();
+    _flashTimer = null;
+  }
+
+  void _flash() {
+    // GRBL refuses M3/M5 during a jog, so blinking pauses until it is idle.
+    if (!isIdle ||
+        _toolOffWhenIdle ||
+        _flashTimer != null ||
+        machineSettings.machineType != MachineType.laser) {
+      return;
+    }
+    _toolKnownOff = false;
+    sendCommand('G1 F100 M3 S${_laserS(blinkPowerPct)}');
+    _flashTimer = Timer(blinkFlash, _endFlash);
+  }
+
+  /// Switches the beam off if a flash is lit; blinking goes on.
+  void _endFlash() {
+    if (_flashTimer == null) return;
+    _flashTimer!.cancel();
+    _flashTimer = null;
+    _laserBeforeOff = _laserOn;
+    _toolKnownOff = true;
+    sendCommand('M5 S0');
+  }
+
+  @override
+  void dispose() {
+    _stopBlinking();
+    super.dispose();
+  }
+
   /// `S` value for the manual laser; fractional when `sMax` is small
   /// (GRBL accepts decimal `S` words).
-  String get _laserS {
-    final s = machineSettings.laser.sMax * _laserPowerTenths / 1000;
+  String _laserS(double pct) {
+    final s = machineSettings.laser.sMax * pct / 100;
     final str = s.toStringAsFixed(2);
     return str.replaceFirst(RegExp(r'\.?0+$'), '');
   }
 
-  /// Turns the laser on at [laserPowerPct] or off. `G1` makes GRBL fire the
+  /// Turns the laser on (steady at [laserPowerPct], or blinking when
+  /// [laserBlink] is set) or off. `G1` makes GRBL fire the
   /// laser while stationary when laser mode ($32=1) is enabled.
   void setLaserOn(bool on) {
     if (on && !isIdle) return;
     if (!on && !_laserOn) return;
     if (!on && status == MachineStatus.jog) {
+      if (_laserBlink) {
+        // The beam is already dark during a jog: nothing to wait for.
+        _stopBlinking();
+        _laserOn = false;
+        notifyListeners();
+        return;
+      }
       turnToolOffWhenIdle();
       notifyListeners();
       return;
     }
     if (on) {
       _laserOn = true;
-      _toolKnownOff = false;
-      sendCommand('G1 F100 M3 S$_laserS');
+      if (_laserBlink) {
+        _startBlinking();
+        _flash();
+      } else {
+        _toolKnownOff = false;
+        sendCommand('G1 F100 M3 S${_laserS(laserPowerPct)}');
+      }
     } else {
       turnToolOff();
     }
@@ -123,12 +225,15 @@ abstract class GrblService extends ChangeNotifier {
 
   /// Sets the manual laser power (0–[laserPowerMaxPct] %, rounded to
   /// [laserPowerStepPct]). With [apply] the new power is sent to the machine
-  /// immediately if the laser is on.
+  /// immediately if the laser is on (blinking ignores it) and reported to
+  /// [onLaserPointerChanged]; pass false while a slider is being dragged.
   void setLaserPower(double pct, {bool apply = true}) {
-    _laserPowerTenths =
-        (pct * 10).round().clamp(0, (laserPowerMaxPct * 10).round());
-    if (apply && _laserOn) sendCommand('G1 F100 M3 S$_laserS');
+    _laserPowerTenths = _toPowerTenths(pct);
+    if (apply && _laserOn && !_laserBlink) {
+      sendCommand('G1 F100 M3 S${_laserS(laserPowerPct)}');
+    }
     notifyListeners();
+    if (apply) onLaserPointerChanged?.call();
   }
 
   // ── Job state ────────────────────────────────────────────────────
@@ -266,6 +371,7 @@ abstract class GrblService extends ChangeNotifier {
 
   @protected
   void turnToolOff() {
+    _stopBlinking();
     _toolOffWhenIdle = false;
     _laserBeforeOff = _laserOn;
     _laserOn = false;
@@ -286,7 +392,14 @@ abstract class GrblService extends ChangeNotifier {
   void prepareToolForJog() {
     final pointer =
         _laserOn && machineSettings.machineType == MachineType.laser;
-    if (!pointer && !_toolKnownOff) turnToolOff();
+    if (pointer && _laserBlink) {
+      // M5 would be refused once the jog runs. The next flash comes a full
+      // period later, when the polled status already shows the jog.
+      _endFlash();
+      _startBlinking();
+    } else if (!pointer && (!_toolKnownOff || _laserOn)) {
+      turnToolOff();
+    }
   }
 
   /// GRBL refused the last `M5`: the laser is as it was; retry when idle.

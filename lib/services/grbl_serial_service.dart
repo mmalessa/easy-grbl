@@ -209,7 +209,10 @@ class GrblSerialService extends GrblService {
         homeSet = false;
       }
     } else if (line == 'ok') {
-      if (_settingsCompleter != null && !_settingsCompleter!.isCompleted) {
+      // An `ok` before any setting belongs to an earlier command.
+      if (_settingsBuffer.isNotEmpty &&
+          _settingsCompleter != null &&
+          !_settingsCompleter!.isCompleted) {
         _settingsCompleter!.complete(Map.of(_settingsBuffer));
       }
       _ackCompleter?.complete(true);

@@ -1,6 +1,9 @@
 import 'package:shared_preferences/shared_preferences.dart';
 import '../machines/machine_settings.dart';
 
+/// Manual laser controls: steady power (percent) and steady/blink mode.
+typedef LaserPointerSettings = ({double powerPct, bool blink});
+
 /// Persists [MachineSettings] to [SharedPreferences] as a flat set of
 /// `machine_<field>` keys, driven entirely by [MachineSettings.toMap] and
 /// [MachineSettings.fromMap] — this class never lists individual field
@@ -16,6 +19,23 @@ class SettingsService {
         if (key.startsWith(_prefix)) key.substring(_prefix.length): p.get(key),
     };
     return MachineSettings.fromMap(map);
+  }
+
+  static const _pointerPowerKey = 'laser_pointer_power';
+  static const _pointerBlinkKey = 'laser_pointer_blink';
+
+  static Future<LaserPointerSettings> loadLaserPointer() async {
+    final p = await SharedPreferences.getInstance();
+    return (
+      powerPct: p.getDouble(_pointerPowerKey) ?? 1.0,
+      blink: p.getBool(_pointerBlinkKey) ?? false,
+    );
+  }
+
+  static Future<void> saveLaserPointer(LaserPointerSettings s) async {
+    final p = await SharedPreferences.getInstance();
+    await p.setDouble(_pointerPowerKey, s.powerPct);
+    await p.setBool(_pointerBlinkKey, s.blink);
   }
 
   static Future<void> save(MachineSettings s) async {

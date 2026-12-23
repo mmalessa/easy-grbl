@@ -209,7 +209,8 @@ class _MachinePanel extends StatelessWidget {
 
 // ---------------------------------------------------------------------------
 
-/// Manual laser on/off toggle with a power slider (percent of `sMax`).
+/// Manual laser on/off toggle, a power slider (percent of `sMax`) and a
+/// steady/blink toggle (blinking has a fixed power).
 class _LaserControl extends StatelessWidget {
   final GrblService service;
 
@@ -225,10 +226,14 @@ class _LaserControl extends StatelessWidget {
         final cs = Theme.of(context).colorScheme;
         final on = service.laserOn;
         final canToggle = on || service.isIdle;
+        final canBlinkToggle = !on || service.isIdle;
         final color = on ? _onColor : cs.primary;
+        final blink = service.laserBlink;
+        final power =
+            blink ? GrblService.blinkPowerPct : service.laserPowerPct;
 
         return Padding(
-          padding: const EdgeInsets.fromLTRB(4, 6, 10, 8),
+          padding: const EdgeInsets.fromLTRB(4, 6, 4, 8),
           child: Row(
             children: [
               IconButton(
@@ -259,14 +264,15 @@ class _LaserControl extends StatelessWidget {
                   child: SizedBox(
                     height: 28,
                     child: Slider(
-                      value: service.laserPowerPct,
+                      value: power,
                       min: 0,
                       max: GrblService.laserPowerMaxPct,
                       divisions: (GrblService.laserPowerMaxPct /
                               GrblService.laserPowerStepPct)
                           .round(),
-                      onChanged: (v) =>
-                          service.setLaserPower(v, apply: false),
+                      onChanged: blink
+                          ? null
+                          : (v) => service.setLaserPower(v, apply: false),
                       onChangeEnd: (v) => service.setLaserPower(v),
                     ),
                   ),
@@ -275,11 +281,24 @@ class _LaserControl extends StatelessWidget {
               SizedBox(
                 width: 40,
                 child: Text(
-                  '${service.laserPowerPct.toStringAsFixed(1)}%',
+                  '${power.toStringAsFixed(1)}%',
                   textAlign: TextAlign.right,
                   style: TextStyle(
                       fontSize: 12, fontWeight: FontWeight.w700, color: color),
                 ),
+              ),
+              IconButton(
+                onPressed: canBlinkToggle
+                    ? () => service.setLaserBlink(!blink)
+                    : null,
+                tooltip: blink
+                    ? 'Blink mode is on (10 ms flash every 1 s at 0.1%)'
+                    : 'Blink mode: 10 ms flash every 1 s at 0.1%',
+                iconSize: 18,
+                visualDensity: VisualDensity.compact,
+                isSelected: blink,
+                color: blink ? color : cs.onSurfaceVariant,
+                icon: Icon(blink ? Icons.flash_on : Icons.flash_off),
               ),
             ],
           ),
