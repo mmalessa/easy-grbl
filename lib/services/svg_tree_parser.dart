@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui';
 import 'package:xml/xml.dart';
 import '../models/svg_document.dart';
@@ -22,24 +23,33 @@ class SvgTreeParser {
     final svgEl = xmlDoc.findElements('svg').firstOrNull;
     if (svgEl == null) return SvgDocument.empty();
 
-    final vb = _viewBox(svgEl);
+    final (sheet, toMm) = _sheetInMm(svgEl);
     return SvgDocument(
-      roots: _parseChildren(svgEl),
-      viewBox: vb,
-      mmPerSvgUnit: _mmPerSvgUnit(svgEl, vb),
+      roots: _parseChildren(svgEl, rootTransform: toMm),
+      viewBox: sheet,
     );
   }
 
-  /// Returns mm represented by one SVG coordinate unit, derived from the
-  /// physical width/height attributes. Falls back to 1.0 if unavailable.
-  static double _mmPerSvgUnit(XmlElement svg, Rect vb) {
-    if (vb.width == 0) return 1.0;
-    final wMm = _mmFromAttr(svg.getAttribute('width'));
-    if (wMm > 0) return wMm / vb.width;
-    if (vb.height == 0) return 1.0;
-    final hMm = _mmFromAttr(svg.getAttribute('height'));
-    if (hMm > 0) return hMm / vb.height;
-    return 1.0;
+  /// The sheet in millimetres and the transform (null when none is needed)
+  /// taking the SVG's own units onto it. The scale comes from the physical
+  /// width/height; without them 1 unit is taken as 1 mm. When the sheet and
+  /// the viewBox differ in proportions, the drawing is fitted and centred, as
+  /// SVG does by default.
+  static (Rect, String?) _sheetInMm(XmlElement svg) {
+    final vb = _viewBox(svg);
+    if (vb.width <= 0 || vb.height <= 0) return (vb, null);
+    var w = _mmFromAttr(svg.getAttribute('width'));
+    var h = _mmFromAttr(svg.getAttribute('height'));
+    if (w <= 0 && h <= 0) return (vb, null);
+    if (w <= 0) w = h * vb.width / vb.height;
+    if (h <= 0) h = w * vb.height / vb.width;
+
+    final k = math.min(w / vb.width, h / vb.height);
+    final dx = (w - vb.width * k) / 2 - vb.left * k;
+    final dy = (h - vb.height * k) / 2 - vb.top * k;
+    final sheet = Rect.fromLTWH(0, 0, w, h);
+    if (k == 1 && dx == 0 && dy == 0) return (sheet, null);
+    return (sheet, 'matrix($k 0 0 $k $dx $dy)');
   }
 
   /// Parses an SVG length attribute value (e.g. "210mm", "96px") to mm.
@@ -64,16 +74,23 @@ class SvgTreeParser {
       final p = vb.trim().split(RegExp(r'[\s,]+')).map((s) => double.tryParse(s) ?? 0).toList();
       if (p.length == 4) return Rect.fromLTWH(p[0], p[1], p[2], p[3]);
     }
+    // Without a viewBox the units are CSS pixels, whatever unit the size is in.
+    final wMm = _mmFromAttr(svg.getAttribute('width'));
+    final hMm = _mmFromAttr(svg.getAttribute('height'));
+    if (wMm > 0 && hMm > 0) {
+      return Rect.fromLTWH(0, 0, wMm * 96 / 25.4, hMm * 96 / 25.4);
+    }
     final w = double.tryParse(svg.getAttribute('width')?.replaceAll(RegExp(r'[a-zA-Z]'), '') ?? '') ?? 100;
     final h = double.tryParse(svg.getAttribute('height')?.replaceAll(RegExp(r'[a-zA-Z]'), '') ?? '') ?? 100;
     return Rect.fromLTWH(0, 0, w, h);
   }
 
-  static List<SvgNode> _parseChildren(XmlElement parent) {
+  static List<SvgNode> _parseChildren(XmlElement parent,
+      {String? rootTransform}) {
     final result = <SvgNode>[];
     int idx = 0;
     for (final child in parent.childElements) {
-      final node = _parseEl(child, idx);
+      final node = _parseEl(child, idx, rootTransform);
       if (node != null) {
         result.add(node);
         idx++;
@@ -82,13 +99,16 @@ class SvgTreeParser {
     return result;
   }
 
-  static SvgNode? _parseEl(XmlElement el, int idx) {
+  static SvgNode? _parseEl(XmlElement el, int idx, String? rootTransform) {
     final tag = el.localName.toLowerCase();
     if (_skipTags.contains(tag)) return null;
 
     final id = el.getAttribute('id') ?? '${tag}_$idx';
     final label = _inkAttr(el, 'label') ?? id;
-    final transform = el.getAttribute('transform');
+    final own = el.getAttribute('transform');
+    final transform = rootTransform == null
+        ? own
+        : [rootTransform, ?own].join(' ');
 
     if (tag == 'g') {
       final isLayer = _inkAttr(el, 'groupmode') == 'layer';

@@ -3,16 +3,14 @@ import 'svg_node.dart';
 
 class SvgDocument {
   final List<SvgNode> roots;
-  final Rect viewBox;
 
-  /// How many physical millimetres one SVG coordinate unit represents.
-  /// Defaults to 1.0 when the SVG has no physical size attributes.
-  final double mmPerSvgUnit;
+  /// The sheet, in millimetres. One document unit is always 1 mm: the parser
+  /// converts the units of a loaded SVG through the root nodes' transforms.
+  final Rect viewBox;
 
   const SvgDocument({
     required this.roots,
     required this.viewBox,
-    this.mmPerSvgUnit = 1.0,
   });
 
   static SvgDocument empty() =>

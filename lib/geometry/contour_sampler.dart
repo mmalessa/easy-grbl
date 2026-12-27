@@ -1,8 +1,9 @@
 import 'dart:ui';
 import 'package:path_drawing/path_drawing.dart';
+import 'affine.dart';
 
-/// Samples every contour of [pathData] every [step] mm (plus its end point),
-/// maps each sample through [map] and drops a point when it is within
+/// Samples every contour of [pathData], placed by [transform], every [step] mm
+/// (plus its end point; the spacing is measured after the transform), maps each sample through [map] and drops a point when it is within
 /// sqrt([minDistSq]) of the previous kept one. Contours shorter than
 /// 0.001 mm or with fewer than two kept points are skipped; unparseable path
 /// data yields no contours.
@@ -10,11 +11,12 @@ List<List<Offset>> sampleContours(
   String pathData, {
   required double step,
   required double minDistSq,
-  required Offset Function(Offset) map,
+  SvgAffine transform = SvgAffine.identity,
+  Offset Function(Offset) map = _identity,
 }) {
   final Path path;
   try {
-    path = parseSvgPathData(pathData);
+    path = parseSvgPathData(pathData).transform(transform.toFloat64());
   } catch (_) {
     return const [];
   }

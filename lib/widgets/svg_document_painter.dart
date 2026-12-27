@@ -6,7 +6,7 @@ import '../models/svg_node.dart';
 import '../models/operation_type.dart';
 import '../geometry/negative_fill.dart';
 import '../geometry/svg_node_walker.dart';
-import '../geometry/svg_transform.dart';
+import '../geometry/affine.dart';
 import '../services/toolpath.dart';
 
 class SvgDocumentPainter extends CustomPainter {
@@ -71,7 +71,8 @@ class SvgDocumentPainter extends CustomPainter {
     _paintNegativeFills(canvas);
 
     for (final node in document.roots) {
-      _paintNode(canvas, node, paint, true, null, false, false);
+      _paintNode(
+          canvas, node, paint, SvgAffine.identity, true, null, false, false);
     }
 
     // Toolpath overlay (actual tool movement preview)
@@ -252,6 +253,7 @@ class SvgDocumentPainter extends CustomPainter {
     Canvas canvas,
     SvgNode node,
     Paint paint,
+    SvgAffine parentTransform,
     bool parentEnabled,
     OperationType? inheritedOp,
     bool inSelectedScope,
@@ -266,20 +268,18 @@ class SvgDocumentPainter extends CustomPainter {
 
     // Resolve effective operation type (own overrides inherited) — shared
     // with the other SVG-tree walkers (see svg_node_walker.dart), though
-    // this painter keeps its own traversal since positioning goes through
-    // the canvas's own transform stack (applySvgTransform below) rather
-    // than an explicit accumulated matrix, and it needs to keep walking
+    // this painter keeps its own traversal since it needs to keep walking
     // disabled subtrees (to render them dimmed) instead of pruning them.
     final effectiveOp = resolveEffectiveOp(node, inheritedOp);
 
-    if (node.transform != null && node.transform!.isNotEmpty) {
-      canvas.save();
-      applySvgTransform(canvas, node.transform);
-    }
+    // Applied to the paths, not the canvas, so strokes keep their width.
+    final transform =
+        parentTransform.multiply(SvgAffine.fromSvgString(node.transform));
 
     if (node.pathData != null) {
       try {
-        final path = parseSvgPathData(node.pathData!);
+        final path =
+            parseSvgPathData(node.pathData!).transform(transform.toFloat64());
         final sw = paint.strokeWidth;
         final isFillOp =
             visible && effectiveOp == OperationType.fill && !negative;
@@ -310,10 +310,9 @@ class SvgDocumentPainter extends CustomPainter {
 
     for (final child in node.children) {
       _paintNode(
-          canvas, child, paint, visible, effectiveOp, selected, negative);
+          canvas, child, paint, transform, visible, effectiveOp, selected,
+          negative);
     }
-
-    if (node.transform != null && node.transform!.isNotEmpty) canvas.restore();
   }
 
   Color _pathColor(SvgNode node, bool visible, OperationType? effectiveOp) {

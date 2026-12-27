@@ -23,7 +23,7 @@ JobExtent? computeJobExtent(SvgDocument doc, ToolpathData? toolpath) {
     final pathData = node.pathData;
     if (pathData == null) return;
     for (final pts in sampleContours(pathData,
-        step: _step, minDistSq: 0.04, map: transform.apply)) {
+        step: _step, minDistSq: 0.04, transform: transform)) {
       drawing.addPolygon(pts, false);
     }
   });
@@ -168,7 +168,7 @@ void _samplePath(
   double offsetDeltaMm = 0.0,
 }) {
   for (var pts in sampleContours(pathData,
-      step: _step, minDistSq: 0.04, map: xform.apply)) {
+      step: _step, minDistSq: 0.04, transform: xform)) {
     if (offsetDeltaMm != 0) {
       pts = PathOffset.offsetClosedContour(pts, offsetDeltaMm);
     }
